@@ -78,9 +78,108 @@
     "type": "karl"
   },
   {
+    "id": "karllagerfeldparis",
+    "name": "Karl Lagerfeld Paris",
+    "base_url": "https://www.karllagerfeldparis.com/collections/select-styles",
+    "type": "karl"
+  },
+  {
     "id": "jwpei",
     "name": "JW PEI",
     "base_url": "https://www.jwpei.com/collections/shop-all",
     "type": "jwpei"
+  },
+  {
+    "id": "youngla",
+    "name": "YoungLA",
+    "base_url": "https://www.youngla.com/collections/all-products-1,https://www.youngla.com/collections/all-for-her",
+    "type": "youngla"
+  },
+  {
+    "id": "demellier",
+    "name": "DeMellier London",
+    "base_url": "https://demellierlondon.com/collections/all-bags",
+    "type": "demellier"
+  },
+  {
+    "id": "aeyde",
+    "name": "Aeyde",
+    "base_url": "https://www.aeyde.com/collections/all-footwear,https://www.aeyde.com/collections/all-accessories",
+    "type": "aeyde"
+  },
+  {
+    "id": "toteme",
+    "name": "Toteme",
+    "base_url": "https://toteme.com/en-gb/collections/shoes",
+    "type": "toteme"
+  },
+  {
+    "id": "lemondeberyl",
+    "name": "Le Monde Béryl",
+    "base_url": "https://lemondeberyl.com/collections/footwear",
+    "type": "lemondeberyl"
+  },
+  {
+    "id": "skims",
+    "name": "SKIMS",
+    "base_url": "https://skims.com",
+    "type": "skims"
+  },
+  {
+    "id": "songmont",
+    "name": "Songmont",
+    "base_url": "https://songmontofficial.com",
+    "type": "songmont",
+    "auto_sync_enabled": false
+  },
+  {
+    "id": "marcjacobs",
+    "name": "Marc Jacobs",
+    "base_url": "https://www.marcjacobs.com",
+    "type": "marcjacobs"
+  },
+  {
+    "id": "cruise_fashion",
+    "name": "Cruise Fashion",
+    "base_url": "https://www.cruisefashion.com",
+    "type": "cruise_fashion"
+  },
+  {
+    "id": "cruise_fashion_kids",
+    "name": "Cruise Fashion Kids",
+    "base_url": "https://www.cruisefashion.com/outlet/childrens-outlet?webbrand.en-GB=Off+White%2CFear+Of+God+Essentials%2CPolo+Ralph+Lauren%2CPalm+Angels%2CBalmain%2CGucci%2CMoschino%2CVersace%2CGIVENCHY%2CDolce+and+Gabbana%2CKenzo%2CBurberry%2CDSquared2%2CRepresent%2CDiesel%2CMarcelo+Burlon",
+    "type": "cruise_fashion"
+  },
+  {
+    "id": "mytheresa_kids",
+    "name": "Mytheresa Kids",
+    "base_url": "https://www.mytheresa.com/hk/en/kids/sale?designers=Acne+Studios+Kids&designers=Amiri+Kids&designers=BAPE+Kids&designers=Balmain+Kids&designers=Burberry+Kids&designers=Canada+Goose+Kids&designers=Dolce%26Gabbana+Kids&designers=Fendi+Kids&designers=Givenchy+Kids&designers=Golden+Goose+Kids&designers=Kenzo+Kids&designers=Loro+Piana+Kids&designers=Moschino+Kids&designers=Off-White+Kids&designers=Palm+Angels+Kids&designers=Polo+Ralph+Lauren+Kids&designers=Versace+Kids&designers=Zimmermann+Kids&sortBy=recommendation",
+    "type": "mytheresa_kids"
+  },
+  {
+    "id": "rhode",
+    "name": "Rhode",
+    "base_url": "https://www.rhodeskin.com/collections/shop",
+    "type": "rhode"
+  },
+  {
+    "id": "kurt_geiger_us",
+    "name": "Kurt Geiger US",
+    "base_url": "https://www.kurtgeiger.us/sale/women/bags",
+    "type": "kurt_geiger",
+    "auto_sync_enabled": false
+  },
+  {
+    "id": "kurt_geiger_uk",
+    "name": "Kurt Geiger UK",
+    "base_url": "https://www.kurtgeiger.com/sale/women/bags",
+    "type": "kurt_geiger",
+    "auto_sync_enabled": false
+  },
+  {
+    "id": "gentlemonster",
+    "name": "Gentle Monster",
+    "base_url": "https://www.gentlemonster.com/int/en/category/sunglasses/view-all",
+    "type": "gentlemonster"
   }
 ]

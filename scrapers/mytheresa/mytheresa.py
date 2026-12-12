@@ -25,7 +25,11 @@ from core.db import (
     upsert_all_product_data, start_scrape_record, update_scrape_record,
     heartbeat_scrape_record, upload_csv_to_supabase,
 )
-from core.shopify_transformer import transform_to_shopify, export_shopify_csv
+from core.shopify_transformer import (
+    transform_to_shopify,
+    export_shopify_csv,
+    _build_kids_format_tags,
+)
 
 BASE_URL   = "https://www.mytheresa.com"
 SCRAPER_ID = "mytheresa"
@@ -57,6 +61,25 @@ _MYTHERESA_TYPE_SINGULAR = {
 }
 
 MYTHERESA_API = "https://api.mytheresa.com/api"
+MYTHERESA_KIDS_URL = (
+    "https://www.mytheresa.com/hk/en/kids/sale?"
+    "designers=Acne+Studios+Kids&designers=Amiri+Kids&designers=BAPE+Kids"
+    "&designers=Balmain+Kids&designers=Burberry+Kids"
+    "&designers=Canada+Goose+Kids&designers=Dolce%26Gabbana+Kids"
+    "&designers=Fendi+Kids&designers=Givenchy+Kids"
+    "&designers=Golden+Goose+Kids&designers=Kenzo+Kids"
+    "&designers=Loro+Piana+Kids&designers=Moschino+Kids"
+    "&designers=Off-White+Kids&designers=Palm+Angels+Kids"
+    "&designers=Polo+Ralph+Lauren+Kids&designers=Versace+Kids"
+    "&designers=Zimmermann+Kids&sortBy=recommendation"
+)
+MYTHERESA_KIDS_DESIGNERS = [
+    "Acne Studios Kids", "Amiri Kids", "BAPE Kids", "Balmain Kids",
+    "Burberry Kids", "Canada Goose Kids", "Dolce&Gabbana Kids",
+    "Fendi Kids", "Givenchy Kids", "Golden Goose Kids", "Kenzo Kids",
+    "Loro Piana Kids", "Moschino Kids", "Off-White Kids", "Palm Angels Kids",
+    "Polo Ralph Lauren Kids", "Versace Kids", "Zimmermann Kids",
+]
 
 # ── Per-gender designer lists (from user-supplied sale URLs) ──────────────────
 WOMEN_DESIGNERS = [
@@ -120,6 +143,28 @@ _API_HEADERS = {
     "X-Section": "women",
     "X-Store": "euro",
 }
+
+
+def _api_headers_for_section(section_cfg: dict) -> dict:
+    headers = dict(_API_HEADERS)
+    section = section_cfg.get("section", "women")
+    if section not in {"women", "men"}:
+        headers["X-Section"] = section
+    if section_cfg.get("source_url"):
+        headers["Referer"] = section_cfg["source_url"]
+    for config_key, header_key in (
+        ("country", "X-Country"),
+        ("region", "X-Region"),
+        ("store", "X-Store"),
+    ):
+        if section_cfg.get(config_key):
+            headers[header_key] = section_cfg[config_key]
+    return headers
+
+
+def _normalize_designer(name: str) -> str:
+    normalized = re.sub(r"[^a-z0-9]+", "", str(name or "").casefold())
+    return normalized[:-4] if normalized.endswith("kids") else normalized
 
 
 def _fetch_all_skus_from_sitemap(section: str, max_skus: int = 5000, stop_event=None) -> list:
@@ -192,7 +237,12 @@ def _fetch_all_skus_from_sitemap(section: str, max_skus: int = 5000, stop_event=
     return skus[:max_skus]
 
 
-def _filter_sale_skus(all_skus: list, stop_event=None) -> list:
+def _filter_sale_skus(
+    all_skus: list,
+    stop_event=None,
+    api_headers: dict | None = None,
+    allowed_designers: list | None = None,
+) -> list:
     """
     Batch-query xProductList to determine which SKUs are on sale.
     A product is considered on sale when discount < original price.
@@ -203,9 +253,19 @@ def _filter_sale_skus(all_skus: list, stop_event=None) -> list:
     BATCH_SIZE = 50
     sale_skus: list = []
     sess = cffi_requests.Session()
+    headers = api_headers or _API_HEADERS
+    allowed = (
+        {_normalize_designer(name) for name in allowed_designers}
+        if allowed_designers
+        else None
+    )
 
     try:
-        sess.get("https://www.mytheresa.com/", impersonate="chrome131", timeout=10)
+        sess.get(
+            headers.get("Referer", "https://www.mytheresa.com/"),
+            impersonate="chrome131",
+            timeout=10,
+        )
     except Exception:
         pass
 
@@ -220,6 +280,7 @@ def _filter_sale_skus(all_skus: list, stop_event=None) -> list:
         query {{
             xProductList(skus: {json.dumps(batch)}) {{
                 sku
+                designer
                 price {{ original discount }}
                 hasStock
             }}
@@ -229,7 +290,7 @@ def _filter_sale_skus(all_skus: list, stop_event=None) -> list:
         try:
             resp = sess.post(
                 MYTHERESA_API,
-                headers=_API_HEADERS,
+                headers=headers,
                 json={"query": q},
                 timeout=30,
                 impersonate="chrome131",
@@ -241,6 +302,8 @@ def _filter_sale_skus(all_skus: list, stop_event=None) -> list:
 
         if data.get("data") and data["data"].get("xProductList"):
             for p in data["data"]["xProductList"]:
+                if allowed and _normalize_designer(p.get("designer")) not in allowed:
+                    continue
                 if not p.get("hasStock", False):
                     continue
                 price = p.get("price") or {}
@@ -262,7 +325,13 @@ def _filter_sale_skus(all_skus: list, stop_event=None) -> list:
     return sale_skus
 
 
-def _fetch_section_skus(section: str, max_pages: int = 30, stop_event=None) -> list:
+def _fetch_section_skus(
+    section: str,
+    max_pages: int = 30,
+    stop_event=None,
+    api_headers: dict | None = None,
+    allowed_designers: list | None = None,
+) -> list:
     """
     Discover sale SKUs for a section (women / men).
 
@@ -273,7 +342,12 @@ def _fetch_section_skus(section: str, max_pages: int = 30, stop_event=None) -> l
     all_skus = _fetch_all_skus_from_sitemap(section, max_skus=30000, stop_event=stop_event)
     if not all_skus:
         return []
-    sale_skus = _filter_sale_skus(all_skus, stop_event=stop_event)
+    sale_skus = _filter_sale_skus(
+        all_skus,
+        stop_event=stop_event,
+        api_headers=api_headers,
+        allowed_designers=allowed_designers,
+    )
     return sale_skus
 
 
@@ -297,7 +371,12 @@ query ProductList($skus: [String]) {
 """
 
 
-def _fetch_products_by_skus(skus: list, stop_event=None) -> list:
+def _fetch_products_by_skus(
+    skus: list,
+    stop_event=None,
+    api_headers: dict | None = None,
+    referer: str | None = None,
+) -> list:
     """
     Batch-query xProductList GraphQL API for SKU details.
     Mytheresa API limits batch size; we use 25 per request with brief delays.
@@ -307,11 +386,16 @@ def _fetch_products_by_skus(skus: list, stop_event=None) -> list:
 
     BATCH_SIZE = 50
     all_products: list = []
+    headers = api_headers or _API_HEADERS
 
     sess = cffi_requests.Session()
     # Prime cookies with a main-page visit (helps API auth)
     try:
-        sess.get("https://www.mytheresa.com/", impersonate="chrome131", timeout=10)
+        sess.get(
+            referer or headers.get("Referer", "https://www.mytheresa.com/"),
+            impersonate="chrome131",
+            timeout=10,
+        )
     except Exception:
         pass
 
@@ -325,7 +409,7 @@ def _fetch_products_by_skus(skus: list, stop_event=None) -> list:
         try:
             resp = sess.post(
                 MYTHERESA_API,
-                headers=_API_HEADERS,
+                headers=headers,
                 json={"query": _XPRODUCT_LIST_QUERY, "variables": {"skus": batch}},
                 timeout=30,
                 impersonate="chrome131",
@@ -459,7 +543,13 @@ def _enhance_product_images(products: list, stop_event=None, progress_callback=N
     return products
 
 
-def _clean_api_products(products: list, gender_tag: str) -> list:
+def _clean_api_products(
+    products: list,
+    gender_tag: str,
+    allowed_designers: list | None = None,
+    age_group: str | None = None,
+    scraper_id: str = SCRAPER_ID,
+) -> list:
     """
     Convert xProductList API responses into cleaned product dicts
     ready for Shopify CSV generation.
@@ -468,6 +558,11 @@ def _clean_api_products(products: list, gender_tag: str) -> list:
     product becomes a single-variant entry with Default Title.
     """
     cleaned: dict = {}
+    allowed = (
+        {_normalize_designer(name) for name in allowed_designers}
+        if allowed_designers
+        else None
+    )
 
     for product in products:
         if not product.get("hasStock", False):
@@ -481,6 +576,8 @@ def _clean_api_products(products: list, gender_tag: str) -> list:
 
         title  = product.get("name", "").strip()
         brand  = (product.get("designer") or "").strip()
+        if allowed and _normalize_designer(brand) not in allowed:
+            continue
         combined = product.get("combinedCategoryName", "") or ""
         parts    = [p.strip() for p in combined.split("::") if p.strip()]
         p_type   = parts[-1] if parts else ""
@@ -488,10 +585,16 @@ def _clean_api_products(products: list, gender_tag: str) -> list:
         raw_desc = (product.get("description") or "").strip()
         color  = (product.get("color") or "").strip()
 
-        tags_str = build_full_tags(
-            title, brand, gender_tag, p_type,
-            extra_tags=["RudraScrapper-mytheresa"],
-        )
+        owner_tag = f"RudraScrapper-{scraper_id}"
+        if age_group:
+            tags_str = _build_kids_format_tags(
+                title, p_type, brand, extra_tags=[owner_tag]
+            )
+        else:
+            tags_str = build_full_tags(
+                title, brand, gender_tag, p_type,
+                extra_tags=[owner_tag],
+            )
 
         images: list = []
         seen_imgs: set = set()
@@ -500,10 +603,11 @@ def _clean_api_products(products: list, gender_tag: str) -> list:
                 seen_imgs.add(img)
                 images.append(_normalize_img_url(img))
 
-        # Price: Mytheresa returns EUR cents (e.g. 71200 = €712.00)
+        # Mytheresa returns prices in the currency's minor unit (e.g. cents).
         price_data = product.get("price") or {}
         sale_cents = price_data.get("discount") or price_data.get("original") or 0
         orig_cents = price_data.get("original") or sale_cents
+        currency = str(price_data.get("currencyCode") or CURRENCY).upper()
 
         sale_eur = round(sale_cents / 100, 2) if sale_cents else 0.0
         orig_eur = round(orig_cents / 100, 2) if orig_cents else 0.0
@@ -516,8 +620,9 @@ def _clean_api_products(products: list, gender_tag: str) -> list:
             continue
 
         if slug not in cleaned:
+            handle = f"kids-{slug}" if age_group and not slug.startswith("kids-") else slug
             cleaned[slug] = {
-                "Handle":      slug,
+                "Handle":      handle,
                 "Title":       title,
                 "Body (HTML)": build_mirage_description(raw_desc, title, brand or "Mytheresa", gender_tag),
                 "Vendor":      brand or "Mytheresa",
@@ -526,13 +631,17 @@ def _clean_api_products(products: list, gender_tag: str) -> list:
                 "_color_name": color,
                 "variants":    [],
             }
+            if age_group:
+                cleaned[slug]["Google Shopping / Gender"] = "unisex"
+                cleaned[slug]["Google Shopping / Age Group"] = age_group
+                cleaned[slug]["_gender_refined"] = True
 
         # xProductList does not return per-size variants; emit single variant
         cleaned[slug]["variants"].append({
             "Variant SKU":              sku,
             "Variant Price":            sale_eur,
             "Variant Compare At Price": orig_eur if orig_eur > sale_eur else "",
-            "currency":                 "EUR",
+            "currency":                 currency,
             "size":                     "Default",
             "color":                    color,
             "images":                   images,
@@ -541,7 +650,17 @@ def _clean_api_products(products: list, gender_tag: str) -> list:
     return [p for p in cleaned.values() if p["variants"]]
 
 
-def complete_workflow_mytheresa(progress_callback=None, stop_event=None, **kwargs):
+def complete_workflow_mytheresa(
+    progress_callback=None,
+    stop_event=None,
+    *,
+    scraper_id: str = SCRAPER_ID,
+    sections: list | None = None,
+    allowed_designers: list | None = None,
+    age_group: str | None = None,
+    source_url: str | None = None,
+    **kwargs,
+):
     def _cb(pct, msg, count=None):
         if progress_callback:
             try:
@@ -549,7 +668,8 @@ def complete_workflow_mytheresa(progress_callback=None, stop_event=None, **kwarg
             except TypeError:
                 progress_callback(pct, msg)
 
-    scrape_record_id = start_scrape_record(SCRAPER_ID)
+    configured_sections = sections or SECTIONS
+    scrape_record_id = start_scrape_record(scraper_id)
 
     heart_stop = threading.Event()
 
@@ -571,26 +691,49 @@ def complete_workflow_mytheresa(progress_callback=None, stop_event=None, **kwarg
             )
 
         all_products: list = []
-        total_sections = len(SECTIONS)
+        total_sections = len(configured_sections)
 
-        for i, section_cfg in enumerate(SECTIONS):
+        for i, section_cfg in enumerate(configured_sections):
             if stop_event and stop_event.is_set():
                 update_scrape_record(scrape_record_id, status="cancelled")
                 return
 
             section    = section_cfg["section"]
             gender_tag = section_cfg["gender_tag"]
+            section_age_group = section_cfg.get("age_group", age_group)
+            section_designers = (
+                section_cfg.get("designers", allowed_designers)
+                if section_age_group
+                else allowed_designers
+            )
+            api_headers = _api_headers_for_section(section_cfg)
             base_pct   = int(i * 80 / total_sections) + 5
 
             _cb(base_pct, f"Fetching MyTheresa {section} sale SKUs…")
 
-            skus = _fetch_section_skus(section, stop_event=stop_event)
+            skus = _fetch_section_skus(
+                section,
+                stop_event=stop_event,
+                api_headers=api_headers,
+                allowed_designers=section_designers,
+            )
             _cb(base_pct + int(30 / total_sections), f"Fetching details for {len(skus)} SKUs…")
 
-            api_products = _fetch_products_by_skus(skus, stop_event=stop_event)
+            api_products = _fetch_products_by_skus(
+                skus,
+                stop_event=stop_event,
+                api_headers=api_headers,
+                referer=section_cfg.get("source_url") or source_url,
+            )
 
             _cb(base_pct + int(35 / total_sections), f"Cleaning {section} data…")
-            section_products = _clean_api_products(api_products, gender_tag)
+            section_products = _clean_api_products(
+                api_products,
+                gender_tag,
+                allowed_designers=section_designers,
+                age_group=section_age_group,
+                scraper_id=scraper_id,
+            )
 
             _cb(
                 base_pct + int(35 / total_sections),
@@ -613,9 +756,18 @@ def complete_workflow_mytheresa(progress_callback=None, stop_event=None, **kwarg
             return
 
         _cb(85, f"Saving {len(all_products)} products to database…", len(all_products))
-        upsert_all_product_data(all_products, SCRAPER_ID, CURRENCY)
+        scrape_currency = next(
+            (
+                variant.get("currency")
+                for product in all_products
+                for variant in product.get("variants", [])
+                if variant.get("currency")
+            ),
+            CURRENCY,
+        )
+        upsert_all_product_data(all_products, scraper_id, scrape_currency)
 
-        csv_path = f"scraped_files/{SCRAPER_ID}_latest.csv"
+        csv_path = f"scraped_files/{scraper_id}_latest.csv"
         os.makedirs("scraped_files", exist_ok=True)
 
         _cb(90, "Generating Shopify CSV…", len(all_products))
@@ -623,7 +775,7 @@ def complete_workflow_mytheresa(progress_callback=None, stop_event=None, **kwarg
         export_shopify_csv(rows, csv_path)
 
         _cb(96, "Uploading CSV…", len(all_products))
-        csv_url = upload_csv_to_supabase(csv_path, SCRAPER_ID)
+        csv_url = upload_csv_to_supabase(csv_path, scraper_id)
 
         update_scrape_record(
             scrape_record_id,
@@ -640,6 +792,32 @@ def complete_workflow_mytheresa(progress_callback=None, stop_event=None, **kwarg
         raise
     finally:
         heart_stop.set()
+
+
+def complete_workflow_mytheresa_kids(progress_callback=None, stop_event=None, **kwargs):
+    for fixed_arg in ("scraper_id", "sections", "allowed_designers", "age_group", "source_url"):
+        kwargs.pop(fixed_arg, None)
+    return complete_workflow_mytheresa(
+        progress_callback=progress_callback,
+        stop_event=stop_event,
+        scraper_id="mytheresa_kids",
+        sections=[
+            {
+                "section": "kids",
+                "gender_tag": "unisex",
+                "designers": MYTHERESA_KIDS_DESIGNERS,
+                "country": "HK",
+                "region": "HK",
+                "store": "hk",
+                "age_group": "kids",
+                "source_url": MYTHERESA_KIDS_URL,
+            }
+        ],
+        allowed_designers=MYTHERESA_KIDS_DESIGNERS,
+        age_group="kids",
+        source_url=MYTHERESA_KIDS_URL,
+        **kwargs,
+    )
 
 
 if __name__ == "__main__":

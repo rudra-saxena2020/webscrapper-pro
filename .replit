@@ -1,0 +1,191 @@
+modules = ["python-3.11", "nodejs-20", "bash", "web"]
+[agent]
+expertMode = true
+stack = "FLASK_VANILLA_JS"
+
+[nix]
+channel = "stable-25_05"
+packages = ["cargo", "freetype", "glibcLocales", "grpc", "lcms2", "libiconv", "libimagequant", "libjpeg", "libjpeg_turbo", "libpng", "libtiff", "libwebp", "libxcrypt", "libyaml", "oneDNN", "openjpeg", "openssl", "postgresql", "re2", "rustc", "tcl", "tk", "which", "xcodebuild", "zlib", "glib", "nspr", "nss", "dbus"]
+
+[workflows]
+runButton = "Project"
+
+[[workflows.workflow]]
+name = "Project"
+mode = "parallel"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "Start application"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "Python Backend"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "Signature Picks Image Update"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "Athleisure First Page Image Update"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "Womens Handbags Image Update"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "Jacquemus Women Handbags Image Update"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "Coach Price Refresh"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "YoungLA Main Upload"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "JW PEI Main Upload"
+
+[[workflows.workflow]]
+name = "Start application"
+author = "agent"
+
+[workflows.workflow.metadata]
+outputType = "webview"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "NODE_ENV=production ./node_modules/.bin/tsx server.ts"
+waitForPort = 5000
+
+[[workflows.workflow]]
+name = "Python Backend"
+author = "agent"
+
+[workflows.workflow.metadata]
+outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "cd /home/runner/workspace && python app.py"
+waitForPort = 8000
+
+[[workflows.workflow]]
+name = "YoungLA Main Upload"
+author = "agent"
+
+[workflows.workflow.metadata]
+outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "cd /home/runner/workspace && .pythonlibs/bin/python -u scripts/run_test_brand_batch.py --scrape-only"
+
+[deployment]
+deploymentTarget = "vm"
+run = ["bash", "scripts/run_production.sh"]
+build = ["bash", "scripts/build_production.sh"]
+
+[[ports]]
+localPort = 5000
+externalPort = 80
+
+[[ports]]
+localPort = 8000
+externalPort = 8000
+
+[[workflows.workflow]]
+name = "JW PEI Main Upload"
+author = "agent"
+
+[workflows.workflow.metadata]
+outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "cd /home/runner/workspace && .pythonlibs/bin/python -u scripts/fast_upload_one.py jwpei --live > /tmp/jwpei_main_upload.log 2>&1"
+
+[userenv]
+
+[userenv.shared]
+"PRODUCT_SCRAPING_RULES_ &_DATA _QUALITY_STANDARDS=" = "# MASTER PRODUCT SCRAPING RULES & DATA QUALITY STANDARDS  ## Core Principle  Before processing any product, ALWAYS load and validate all Configuration and Secret values.  Configuration is the single source of truth.  DO NOT:  * Hardcode values. * Guess missing information. * Create fallback values unless explicitly defined in Configuration. * Override configuration rules.  ALL product data must follow Configuration and Secret settings.  ## 1. Configuration & Secret Validation  The scraper must load and validate all available Configuration and Secret values before starting product extraction.  Examples include:  * all_sizes * all_Tags * description_example * pricing_algo * category mappings * gender mappings * brand mappings * variant rules * image rules * product type mappings * collection mappings * custom business rules * any additional secret configuration values  ### Validation Requirements  * Verify all required configurations are available. * Apply configuration values wherever applicable. * Never use hardcoded replacements when configuration exists. * Validate output against configured rules before saving. * Log configuration errors immediately.  ### Failure Conditions  Reject or flag products if:  * Required configuration is missing. * Secret values cannot be loaded. * Product data does not match configured rules. * Category mapping fails. * Size mapping fails. * Tag generation fails. * Pricing algorithm cannot be applied.  ## 2. Product Title Standards  Every product must have a clean, professional, marketplace-ready title.  ### Requirements  * Remove duplicate words. * Remove unnecessary symbols. * Remove internal IDs, SKUs, and garbage text. * Follow consistent title formatting. * Include Brand + Product Name + Key Attribute where applicable. * Ensure titles are readable and SEO-friendly.  ### Failure Conditions  * Empty title. * Broken title format. * Duplicate or corrupted title text.  ## 3. Product Description Standards  Every product must contain a complete, structured description.  ### Requirements  * Follow description_example configuration. * Include all available product information. * Include key features. * Include specifications. * Include materials. * Include dimensions when available. * Include care instructions when available. * Remove unwanted HTML and formatting issues. * Remove duplicate content.  ### Failure Conditions  * Missing description. * Placeholder description. * Truncated description. * Low-quality description.  ## 4. Variant Extraction Rules  Every available variant must be scraped.  ### Variant Types  * Size * Color * Material * Style * Width * Pack Size * Region-Specific Sizes * Any custom variant type  ### Requirements  * No variant may be skipped. * Variant options must match source data. * Variant mapping must be accurate. * Variant availability must be preserved.  ### Failure Conditions  * Missing variants. * Incorrect variant mapping. * Incomplete variant extraction.  ## 5. Variant Image Rules  Every variant must contain ALL images belonging to that variant.  ### Requirements  * Collect all variant images. * Associate images with the correct variant. * Preserve image order. * Include every available image. * Do not assign only one image when multiple exist.  ### Example  ❌ Wrong:  Red Variant → 1 Image  Blue Variant → 1 Image  ✅ Correct:  Red Variant → 12 Images  Blue Variant → 9 Images  White Variant → 8 Images  Blue Variant → 11 Images  Then Shopify must contain:  Black = 12 images  Pink = 9 images  White = 8 images  Blue = 11 images  NOT:  Black = 1 image  Pink = 1 image  White = 1 image  Blue = 1 image  Before saving:  source_variant_image_count MUST EQUAL scraped_variant_image_count  If counts differ:  FAIL PRODUCT  DO NOT IMPORT  Duplicate detection must use:  1. Image URL comparison 2. Image hash comparison 3. Filename comparison 4. Shopify image comparison  Remove duplicates automatically.  If same image appears multiple times:  Store only one copy.  Scrape ALL media from source.  Including:  * Main images * Alternate images * Model images * Detail shots * Lifestyle shots * Zoom images  Never limit gallery size.  Never stop after first images.  Every product description MUST follow:  description_example  Structure:  1. Introduction Paragraph  2. Key Features & Characteristics  3. Bullet List  4. Detailed Brand Story  5. Mirage Curated Footer  Required HTML:  Missing sections = FAIL PRODUCT  Tags MUST ONLY be generated from:  all_Tags configuration  Never generate custom tags. * Never invent tags. * Never use fallback tags.  ALL sizes must use:  all_sizes configuration  Always output:  UK 2 UK 2.5 UK 3 UK 3.5 ... UK 12.5  Never output:  EU sizes US sizes Raw source sizes  without conversion.  Reject product if:  * Variant images missing * Variant image count mismatch * Duplicate images found * Description format invalid * Tags not from all_Tags * Sizes not from all_sizes * Pricing not from pricing_algo * Configuration not loaded  NO EXCEPTIONS.  ALL CURRENT SCRAPERS. ALL FUTURE SCRAPERS. ALL IMPORT WORKFLOWS. ALL PRODUCT SOURCES.  MUST FOLLOW THESE RULES."
+"all_sizes=" = "Always Show UK size   UK 2 UK 2.5 UK 3 UK 3.5 UK 4 UK 4.5 UK 5 UK 5.5. UK 6 UK 6.5 UK 7 UK 7.5 UK 8 UK 8.5 UK 9 UK 9.5 UK 10 UK 10.5 UK 11 UK 11.5 UK 12 UK 12.5"
+"all_Tags=" = "Gender \tMain Category\tSub Category men\tMen-apparel\tmen-tshirts men\tMen-apparel\tmen-shirt men\tMen-apparel\tmen-polo men\tMen-apparel\tmen-winterwear men\tmens-footwear\tmens-slides men\tmens-footwear\tmens-loafers men\tmens-footwear\tmens-sneakers men\tmens-accessories\tmens-bags men\tmens-accessories\tmens-wallets men\tmens-accessories\tmens-belts men\tmens-accessories\tmens-jewellery women\twomens-handbags\twomens-shoulderbags women\twomens-handbags\twomens-totebags women\twomens-handbags\twomens-minibag women\twomens-handbags\twomens-crossbodybag women\twoman-apparel\twomens-leggings women\twoman-apparel\twomens-topsandsportsbra women\twoman-apparel\twomens-winterwear women\twoman-apparel\twomens-co-ordsets women\twomens-footwear\twomens-heels women\twomens-footwear\twomens-flats women\twomens-footwear\twomens-loafers women\twomens-footwear\twomens-sneakers women\twomens-accessories\twomens-belts women\twomens-accessories\twomens-smallaccessories women\twomens-accessories\twomens-watches women\twomens-accessories\twomens-jewellery"
+"CRITICAL_GLOBAL_IMAGE_AND_VARIANT_ENFORCEMENT=" = "This rule applies to ALL scrapers, existing and future.  A variant is NOT complete until ALL images associated with that variant have been collected.  DO NOT:  * Take only the first image. * Take only the featured image. * Take only the thumbnail image. * Take only one image per color. * Stop after finding the first image. * Use product-level images as variant images without mapping.  REQUIRED:  For every variant:  1. Discover every media asset linked to the variant. 2. Collect every variant image URL. 3. Collect every gallery image URL belonging to the variant. 4. Collect lifestyle images belonging to the variant. 5. Collect alternate angle images belonging to the variant. 6. Collect model images belonging to the variant. 7. Collect detail images belonging to the variant. 8. Collect zoom images belonging to the variant.  Variant image count must equal source image count.  If source variant has:  BLACK = 12 images  PINK = 9 images  WHITE = 8 images  BLUE = 11 images  Then Shopify must contain:  Black = 12 images  Pink = 9 images  White = 8 images  Blue = 11 images  NOT:  Black = 1 image  Pink = 1 image  White = 1 image  Blue = 1 image  Before saving:  source_variant_image_count MUST EQUAL scraped_variant_image_count  If counts differ:  FAIL PRODUCT  DO NOT IMPORT  Duplicate detection must use:  1. Image URL comparison 2. Image hash comparison 3. Filename comparison 4. Shopify image comparison  Remove duplicates automatically.  If same image appears multiple times:  Store only one copy.  Scrape ALL media from source.  Including:  * Main images * Alternate images * Model images * Detail shots * Lifestyle shots * Zoom images  Never limit gallery size.  Never stop after first N images.  Every product description MUST follow:  description_example  Structure:  1. Introduction Paragraph  2. Key Features & Characteristics  3. Bullet List  4. Detailed Brand Story  5. Mirage Curated Footer  Required HTML:  Missing sections = FAIL PRODUCT  Tags MUST ONLY be generated from:  all_Tags configuration  Never generate custom tags. * Never invent tags. * Never use fallback tags.  ALL sizes must use:  all_sizes configuration  Always output:  UK 2 UK 2.5 UK 3 UK 3.5 ... UK 12.5  Never output:  EU sizes US sizes Raw source sizes  without conversion.  Reject product if:  * Variant images missing * Variant image count mismatch * Duplicate images found * Description format invalid * Tags not from all_Tags * Sizes not from all_sizes * Pricing not from pricing_algo * Configuration not loaded  NO EXCEPTIONS.  ALL CURRENT SCRAPERS. ALL FUTURE SCRAPERS. ALL IMPORT WORKFLOWS. ALL PRODUCT SOURCES.  MUST FOLLOW THESE RULES."
+"description_example=" = "\"<p>Discover the iconic Coach Restored Canvas Pants, exclusively curated by The Mirage. A masterpiece of artisanal craftsmanship, this piece embodies the relaxed New York elegance and considered design that define Coach's ready-to-wear legacy.</p><p><strong>Key Features &amp; Characteristics:</strong></p><ul><li>98% cotton, 2% elastane</li><li>Lining: 77% cotton, 23% polyester</li><li>Zip and button closures</li><li>Slip pockets</li><li>Inseam: 32&quot;</li><li>Machine wash</li><li>Coach (Re)Loved</li></ul><p>Crafted with the precision expected from Coach's New York heritage, the Restored Canvas Pants represents more than a pant — it's a statement in considered style. The premium fabric quality and considered tailoring showcase Coach's commitment to artisanal excellence without compromise. Whether smart-casual styling, the office, or weekend looks, this pant delivers the quality and character that those who value considered tailoring for everyday life demand. At The Mirage, we celebrate pieces that transcend trends. This Coach creation is a testament to purposeful design and uncompromising quality, making it an essential addition to any discerning wardrobe.</p><p><em>Exclusively curated for Mirage Retail Collective.</em></p>\""
+"pricing_algo=" = "Below 1000 usd ((( $ X (TODAYS RATE+12)+2000) x 1.22)   Above 1000 usd ((( $ X (TODAYS RATE+12)+2000) x 1.25)    Below 1000 £ ((( £ X (TODAYS RATE+12)+2000) x 1.22)   Above 1000 £ ((( £ X (TODAYS RATE+12)+2000) x 1.25)"
+
+[postMerge]
+path = "scripts/post-merge.sh"
+timeoutMs = 120000
+
+[[workflows.workflow]]
+name = "Coach Image Update"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "cd /home/runner/workspace && .pythonlibs/bin/python -u scripts/coach_image_replace_all.py --live > /tmp/coach_image_replace_all.log 2>&1"
+
+[workflows.workflow.metadata]
+outputType = "console"
+
+[[workflows.workflow]]
+name = "Signature Picks Image Update"
+author = "agent"
+
+[workflows.workflow.metadata]
+outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = ".pythonlibs/bin/python -u scripts/process_collection_images.py --collection-id 278828843081 --product-ids-file exports/image_error_scope_278828843081_20260818.json --live"
+
+[[workflows.workflow]]
+name = "Athleisure First Page Image Update"
+author = "agent"
+
+[workflows.workflow.metadata]
+outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "cd /home/runner/workspace && COLLECTION_PRODUCT_WORKERS=1 COLLECTION_IMAGE_WORKERS=1 COLLECTION_SHOPIFY_MUTATION_INTERVAL=1.2 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 BIREFNET_TORCH_THREADS=1 TOKENIZERS_PARALLELISM=false .pythonlibs/bin/python -u scripts/process_collection_images.py --collection-id 662186197065 --product-ids-file exports/image_page2_scope_662186197065_20260818.json --direct-product-scope --live"
+
+[[workflows.workflow]]
+name = "Womens Handbags Image Update"
+author = "agent"
+
+[workflows.workflow.metadata]
+outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "cd /home/runner/workspace && COLLECTION_PRODUCT_WORKERS=1 COLLECTION_IMAGE_WORKERS=1 COLLECTION_SHOPIFY_MUTATION_INTERVAL=1.2 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 BIREFNET_TORCH_THREADS=1 TOKENIZERS_PARALLELISM=false .pythonlibs/bin/python -u scripts/process_collection_images.py --collection-id 664765562953 --product-ids-file exports/image_womens_handbags_screenshot_products_20260819.json --direct-product-scope --live"
+
+[[workflows.workflow]]
+name = "Coach Price Refresh"
+author = "agent"
+
+[workflows.workflow.metadata]
+outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "cd /home/runner/workspace && .pythonlibs/bin/python -u scripts/run_test_kids_scrapers.py --only mytheresa_kids --upload-only"
+
+[[workflows.workflow]]
+name = "Jacquemus Women Handbags Image Update"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "cd /home/runner/workspace && COLLECTION_PRODUCT_WORKERS=1 COLLECTION_IMAGE_WORKERS=1 COLLECTION_SHOPIFY_MUTATION_INTERVAL=1.2 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 BIREFNET_TORCH_THREADS=1 TOKENIZERS_PARALLELISM=false .pythonlibs/bin/python -u scripts/process_collection_images.py --collection-id 660154613833 --live"
+
+[workflows.workflow.metadata]
+outputType = "console"

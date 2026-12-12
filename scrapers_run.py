@@ -1,14 +1,20 @@
 import asyncio
 import inspect
-from scrapers.cruise_fashion.cruise_fashion import complete_workflow_cruise_fashion
+from scrapers.cruise_fashion.cruise_fashion import (
+    complete_workflow_cruise_fashion,
+    complete_workflow_cruise_fashion_kids,
+)
 from scrapers.coach.coach import complete_workflow_coach
 from scrapers.michael_kors.michael_kors import complete_workflow_michael_kors
-from scrapers.karl.karl import complete_workflow_karl
+from scrapers.karl.karl import complete_workflow_karl, complete_workflow_karllagerfeldparis
 from scrapers.marcjacobs.marcjacobs import complete_workflow_marcjacobs
 from scrapers.tory.tory import complete_workflow_tory
 from scrapers.gymshark.gymshark import complete_workflow_gymshark
 from scrapers.aloyoga.aloyoga import complete_workflow_aloyoga
-from scrapers.mytheresa.mytheresa import complete_workflow_mytheresa
+from scrapers.mytheresa.mytheresa import (
+    complete_workflow_mytheresa,
+    complete_workflow_mytheresa_kids,
+)
 from scrapers.thedesignerboxuk.thedesignerboxuk import complete_workflow_thedesignerboxuk
 from scrapers.uk_polene.uk_polene import complete_workflow_uk_polene
 from scrapers.hoka.hoka import complete_workflow_hoka
@@ -22,6 +28,18 @@ from scrapers.stanley.stanley import complete_workflow_stanley1913
 from scrapers.gemopticians.gemopticians import complete_workflow_gemopticians
 from scrapers.katspade_outlet.kateoutlet import complete_workflow_kate_outlet
 from scrapers.jwpei.jwpei import complete_workflow_jwpei
+from scrapers.youngla.youngla import complete_workflow_youngla
+from scrapers.demellier.demellier import complete_workflow_demellier
+from scrapers.rhodeskin.rhodeskin import complete_workflow_rhode
+from scrapers.gentlemonster.gentlemonster import complete_workflow_gentlemonster
+from scrapers.songmont.songmont import complete_workflow_songmont
+from scrapers.kurtgeiger.kurtgeiger import (
+    complete_workflow_kurt_geiger_uk,
+    complete_workflow_kurt_geiger_us,
+)
+from scrapers.aeyde.aeyde import complete_workflow_aeyde
+from scrapers.toteme.toteme import complete_workflow_toteme
+from scrapers.lemondeberyl.lemondeberyl import complete_workflow_lemondeberyl
 
 try:
     from color_maps import run_color_mapping
@@ -42,14 +60,17 @@ def get_available_scrapers():
     registry_path = os.path.join(os.path.dirname(__file__), "scrapers_registry.json")
     scrapers = {
         "cruise_fashion":     ("Cruise Fashion",        complete_workflow_cruise_fashion),
+        "cruise_fashion_kids": ("Cruise Fashion Kids", complete_workflow_cruise_fashion_kids),
         "coach":              ("Coach",                 complete_workflow_coach),
         "michael_kors":       ("Michael Kors",          complete_workflow_michael_kors),
         "karl":               ("Karl Lagerfeld",        complete_workflow_karl),
+        "karllagerfeldparis": ("Karl Lagerfeld Paris", complete_workflow_karllagerfeldparis),
         "marcjacobs":         ("Marc Jacobs",           complete_workflow_marcjacobs),
         "tory":               ("Tory Burch",            complete_workflow_tory),
         "gymshark":           ("Gymshark",              complete_workflow_gymshark),
         "aloyoga":            ("Alo Yoga",              complete_workflow_aloyoga),
         "mytheresa":          ("MyTheresa",             complete_workflow_mytheresa),
+        "mytheresa_kids":     ("MyTheresa Kids",        complete_workflow_mytheresa_kids),
         "thedesignerboxuk":   ("The Designer Box UK",   complete_workflow_thedesignerboxuk),
         "uk_polene":          ("Polene UK",             complete_workflow_uk_polene),
         "hoka":               ("Hoka",                  complete_workflow_hoka),
@@ -63,6 +84,16 @@ def get_available_scrapers():
         "gemopticians":       ("GEM Opticians",          complete_workflow_gemopticians),
         "katespadeoutlet":    ("Kate Spade Outlet",      complete_workflow_kate_outlet),
         "jwpei":              ("JW PEI",                 complete_workflow_jwpei),
+        "youngla":            ("YoungLA",                complete_workflow_youngla),
+        "demellier":          ("DeMellier London",       complete_workflow_demellier),
+        "rhode":              ("Rhode",                  complete_workflow_rhode),
+        "gentlemonster":      ("Gentle Monster",         complete_workflow_gentlemonster),
+        "songmont":           ("Songmont",               complete_workflow_songmont),
+        "kurt_geiger_us":     ("Kurt Geiger US",         complete_workflow_kurt_geiger_us),
+        "kurt_geiger_uk":     ("Kurt Geiger UK",         complete_workflow_kurt_geiger_uk),
+        "aeyde":              ("Aeyde",                  complete_workflow_aeyde),
+        "toteme":             ("Toteme",                 complete_workflow_toteme),
+        "lemondeberyl":       ("Le Monde Béryl",         complete_workflow_lemondeberyl),
     }
 
 
@@ -72,7 +103,7 @@ def get_available_scrapers():
             with open(registry_path, "r") as f:
                 data = json.load(f)
                 for item in data:
-                    if item["id"] in ["cruise_fashion", "coach", "michael_kors", "karl", "marcjacobs", "tory", "gymshark", "aloyoga"]: continue # Already hardcoded
+                    if item["id"] in ["cruise_fashion", "cruise_fashion_kids", "coach", "michael_kors", "karl", "marcjacobs", "tory", "gymshark", "aloyoga"]: continue # Already hardcoded
 
                     
                     # For now, we only support adding variations of cruise_fashion logic

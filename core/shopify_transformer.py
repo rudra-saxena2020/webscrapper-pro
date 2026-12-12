@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import collections
+import math
 from .tag_engine import generate_handle, clean_title, refine_gender_for_coach_export, map_to_store_tags
 from .pricing_engine import (
     calculate_price_inr,
@@ -40,7 +41,9 @@ SHOPIFY_COLUMNS = [
     "Status",
     "Google Shopping / Google Product Category",
     "Google Shopping / Gender",
+    "Google Shopping / Age Group",
     "Cost per item",
+    "Custom Product URL",
     "currency",
 ]
 
@@ -124,14 +127,24 @@ def _build_simple_tags(title: str, p_type: str, gender: str, vendor: str = "") -
 # ── Type → (broad_cat, sub_cat_slug) for Cruise-format tag builder ─────────────
 _TRANSFORMER_TYPE_MAP = {
     "shoulder bag": ("accessories","shoulder-bag"),
+    "shoulder bags": ("accessories","shoulder-bag"),
     "bag": ("accessories","bag"),
+    "bags": ("accessories","bag"),
     "tote": ("accessories","tote"),
+    "tote bags": ("accessories","tote"),
     "crossbody bag": ("accessories","crossbody-bag"),
+    "crossbody bags": ("accessories","crossbody-bag"),
     "handbag": ("accessories","handbag"),
+    "handbags": ("accessories","handbag"),
     "bucket bag": ("accessories","bucket-bag"),
+    "bucket bags": ("accessories","bucket-bag"),
     "satchel": ("accessories","satchel"),
+    "satchels": ("accessories","satchel"),
     "hobo bag": ("accessories","hobo-bag"),
+    "hobo bags": ("accessories","hobo-bag"),
+    "hobo": ("accessories","hobo-bag"),
     "mini bag": ("accessories","mini-bag"),
+    "mini bags": ("accessories","mini-bag"),
     "backpack": ("accessories","backpack"),
     "belt bag": ("accessories","belt-bag"),
     "wristlet": ("accessories","wristlet"),
@@ -154,11 +167,27 @@ _TRANSFORMER_TYPE_MAP = {
     "straps charms and keyrings": ("accessories","small-leather-goods"),
     "charms straps": ("accessories","small-leather-goods"),
     "shoe": ("footwear","shoe"),
+    "shoes": ("footwear","shoe"),
+    "footwear": ("footwear","shoe"),
     "sneaker": ("footwear","sneaker"),
+    "sneakers": ("footwear","sneaker"),
+    "trainer": ("footwear","sneaker"),
+    "trainers": ("footwear","sneaker"),
+    "runner": ("footwear","sneaker"),
+    "runners": ("footwear","sneaker"),
     "sandal": ("footwear","sandal"),
+    "sandals": ("footwear","sandal"),
     "boot": ("footwear","boot"),
+    "boots": ("footwear","boot"),
     "loafer": ("footwear","loafer"),
+    "loafers": ("footwear","loafer"),
     "flat": ("footwear","flat"),
+    "flats": ("footwear","flat"),
+    "ballet pumps": ("footwear","flat"),
+    "ballet pump": ("footwear","flat"),
+    "espadrilles": ("footwear","sandal"),
+    "pool shoes": ("footwear","slide"),
+    "slider slippers": ("footwear","slide"),
     "pump": ("footwear","pump"),
     "mule": ("footwear","mule"),
     "slide": ("footwear","slide"),
@@ -200,20 +229,22 @@ _JEWELRY_TITLE_RE = re.compile(
 )
 _APPAREL_TITLE_RE = re.compile(
     r'\b(t-shirt|tee|hoodie|sweatshirt|crewneck|pullover|sweater|knitwear|blouse|camisole'
-    r'|tank top|jersey|shirt|polo|oxford|flannel|button-down|jacket|blazer|bomber|blouson'
+    r'|tank top|tank|jersey|shirt|polo|oxford|flannel|button-down|jacket|blazer|bomber|blouson'
     r'|puffer|parka|anorak|windbreaker|trench|varsity|moto|leather.jacket|shearling'
     r'|fleece|coat|overcoat|duster|trench.coat|pant|trouser|jean|chino|legging|jogger'
-    r'|dress|gown|midi|maxi|skirt|shorts|vest|cardigan|swimwear|swim.trunk|robe|romper'
-    r'|tracksuit|jumpsuit|racer)\b',
+    r'|sweatpant|dress|gown|midi|maxi|skirt|shorts|short|vest|cardigan|swimwear|swim.trunk|robe|romper'
+    r'|tracksuit|jumpsuit|racer|bra|bralette|sock|socks)\b',
     re.I
 )
 _FOOTWEAR_TITLE_RE = re.compile(
-    r'\b(bootie|boot|sneaker|trainer|sandal|slide|loafer|moccasin|pump|stiletto|kitten.heel'
-    r'|ballet.flat|flat.shoe|mule|espadrille)\b',
+    r'\b(booties|bootie|boots?|sneakers?|trainers?|sandals?|slides?|loafers?|moccasins?'
+    r'|runners?|shoes?|pumps?|stilettos?|kitten.heel|ballet.flats?|ballet.pumps?|flat.shoes?|flats?'
+    r'|mules?|espadrilles?)\b',
     re.I
 )
 _FRAGRANCE_TITLE_RE = re.compile(r'\b(eau de|parfum|toilette|cologne|perfume|fragrance)\b', re.I)
 _SCARF_TITLE_RE = re.compile(r'\b(scarf|stole|shawl|muffler|bandana|wrap)\b', re.I)
+_ACCESSORIES_TITLE_RE = re.compile(r'\b(headband|hair tie|scrunchie|belt|glove|hat|beanie|cap|tote)\b', re.I)
 _SUNGLASSES_TITLE_RE = re.compile(r'\b(sunglasses?|eyewear|optical)\b', re.I)
 
 def _resolve_cats_for_transformer(p_type: str, title: str):
@@ -232,9 +263,30 @@ def _resolve_cats_for_transformer(p_type: str, title: str):
     # are otherwise matched by the apparel regex.
     if re.search(r'\b(backpacks?|sling\s+pack|racer\s+sling|pack\s+bag)\b', title_l):
         return ("accessories", "backpack")
+    # Cruise Fashion uses plural bag taxonomy labels (e.g. "Hobo Bags",
+    # "Top Handle Bags", "Mini Bags"). Resolve these before generic apparel
+    # keywords such as "maxi", which otherwise misclassify bag titles.
+    if re.search(r'\b(top handle bags?|hobo bags?|mini bags?|shoulder bags?|crossbody bags?|handbags?|bucket bags?|tote bags?|satchels?|bags?)\b', t):
+        if "top handle" in t:
+            return ("accessories", "handbag")
+        if "hobo" in t:
+            return ("accessories", "hobo-bag")
+        if "mini" in t:
+            return ("accessories", "mini-bag")
+        if "shoulder" in t:
+            return ("accessories", "shoulder-bag")
+        if "crossbody" in t:
+            return ("accessories", "crossbody-bag")
+        if "tote" in t:
+            return ("accessories", "tote")
+        if "satchel" in t:
+            return ("accessories", "satchel")
+        return ("accessories", "bag")
     # Coat must be checked before apparel because "trench" matches the apparel regex.
     if re.search(r'\b(coats?|overcoat|topcoat|peacoat|trench\s+coat|duffle\s+coat)\b', title_l):
         return ("apparel", "coat")
+    if re.search(r'\bballet\s+(?:pumps?|flats?)\b', title_l):
+        return ("footwear", "flat")
     if _FOOTWEAR_TITLE_RE.search(title_l):
         m = _FOOTWEAR_TITLE_RE.search(title_l)
         kw = m.group(1).lower().replace(" ", "-").replace(".", "-")
@@ -244,29 +296,59 @@ def _resolve_cats_for_transformer(p_type: str, title: str):
             "moccasin": "loafer", "pump": "pump", "stiletto": "pump",
             "kitten-heel": "pump", "ballet-flat": "flat", "flat-shoe": "flat",
             "mule": "mule", "espadrille": "sandal",
+            "booties": "boot", "boots": "boot", "sneakers": "sneaker",
+            "trainers": "sneaker", "runners": "sneaker", "sandals": "sandal",
+            "slides": "slide", "loafers": "loafer", "moccasins": "loafer",
+            "pumps": "pump", "stilettos": "pump", "flats": "flat",
+            "mules": "mule", "espadrilles": "sandal",
+            "runners": "sneaker", "shoe": "shoe", "shoes": "shoe",
         }
         return ("footwear", slug_map.get(kw, kw))
     if _SCARF_TITLE_RE.search(title_l):
         return ("accessories", "scarf")
+    if _ACCESSORIES_TITLE_RE.search(title_l):
+        m = _ACCESSORIES_TITLE_RE.search(title_l)
+        kw = m.group(1).lower()
+        slug_map = {"headband":"headband","hair tie":"hair-accessory","scrunchie":"hair-accessory","belt":"belt","glove":"glove","hat":"hat","beanie":"hat","cap":"hat","tote":"tote"}
+        return ("accessories", slug_map.get(kw, "accessories"))
     if _APPAREL_TITLE_RE.search(title_l):
         m = _APPAREL_TITLE_RE.search(title_l)
         kw = m.group(1).lower()
         slug_map = {
             "t-shirt":"top","tee":"top","hoodie":"top","sweatshirt":"top","crewneck":"top",
             "pullover":"top","sweater":"top","knitwear":"top","blouse":"top","camisole":"top",
-            "tank top":"top","jersey":"top","shirt":"shirt","polo":"shirt","oxford":"shirt",
+            "tank top":"top","tank":"top","jersey":"top","shirt":"shirt","polo":"shirt","oxford":"shirt",
             "flannel":"shirt","button-down":"shirt","jacket":"jacket","blazer":"jacket",
             "bomber":"jacket","blouson":"jacket","puffer":"jacket","parka":"jacket",
             "anorak":"jacket","windbreaker":"jacket","trench":"jacket","varsity":"jacket",
             "moto":"jacket","leather":"jacket","shearling":"jacket","fleece":"jacket",
             "coat":"coat","overcoat":"coat","duster":"coat","trench coat":"coat",
             "pant":"pant","trouser":"pant","jean":"pant","chino":"pant","legging":"pant",
-            "jogger":"pant","dress":"dress","gown":"dress","midi":"dress","maxi":"dress",
-            "skirt":"apparel","shorts":"shorts","vest":"apparel","cardigan":"top",
+            "jogger":"pant","sweatpant":"pant","dress":"dress","gown":"dress","midi":"dress","maxi":"dress",
+            "skirt":"apparel","shorts":"shorts","short":"shorts","vest":"apparel","cardigan":"top",
             "swimwear":"apparel","swim trunk":"apparel","robe":"apparel","romper":"apparel",
-            "tracksuit":"apparel","jumpsuit":"apparel","racer":"jacket",
+            "tracksuit":"apparel","jumpsuit":"apparel","racer":"jacket","bra":"bra","bralette":"bra",
+            "sock":"sock","socks":"sock",
         }
         return ("apparel", slug_map.get(kw, "apparel"))
+
+    # A broad source category may be appended by the kids tag builder when the
+    # product title and subcategory name do not contain a recognizable keyword.
+    if re.search(r"\b(footwear|shoes?)\b", t):
+        if re.search(r"\b(ballet\s+(?:pumps?|flats?))\b", t):
+            return ("footwear", "flat")
+        if re.search(r"\b(trainers?|runners?|sneakers?)\b", t):
+            return ("footwear", "sneaker")
+        if re.search(r"\b(boots?|biker\s+boots?)\b", t):
+            return ("footwear", "boot")
+        if re.search(r"\b(sandals?|pool\s+shoes?|slides?|slippers?)\b", t):
+            return ("footwear", "sandal")
+        return ("footwear", "shoe")
+
+    if re.search(r"\b(apparel|clothing)\b", t):
+        return ("apparel", None)
+    if re.search(r"\b(accessories|accessory)\b", t):
+        return ("accessories", None)
 
     # ── Step 2: Explicit product type map (after title overrides) ────────────
     if t in _TRANSFORMER_TYPE_MAP:
@@ -344,6 +426,37 @@ def _build_cruise_format_tags(title: str, p_type: str, gender: str, vendor: str)
     tag_set = _verify_cruise_tags(tag_set, g, broad_cat, sub_cat_slug)
 
     return ", ".join(sorted(tag_set))
+
+
+def _build_kids_format_tags(
+    title: str,
+    p_type: str,
+    vendor: str,
+    extra_tags: list[str] | None = None,
+    raw_category: str = "",
+) -> str:
+    """Build category tags for kids products without adult gender taxonomy."""
+    combined_type = str(p_type or "").strip()
+    if str(raw_category or "").strip().lower() in {"footwear", "shoe", "shoes"}:
+        combined_type = f"{combined_type} {raw_category}".strip()
+    tags = {
+        tag.strip()
+        for tag in _build_cruise_format_tags(title, combined_type, "unisex", vendor).split(",")
+        if tag.strip()
+    }
+    adult_taxonomy = {"men", "women", "unisex"}
+    tags = {
+        tag for tag in tags
+        if tag.lower() not in adult_taxonomy
+        and not re.match(r"^(?:mens?|womens?)-", tag.lower())
+    }
+    tags.update({"kids", "children"})
+    tags.update(
+        str(tag).strip().lower()
+        for tag in (extra_tags or [])
+        if str(tag).strip()
+    )
+    return ", ".join(sorted(tags))
 
 
 def _verify_cruise_tags(tag_set, gender, broad_cat, sub_cat_slug):
@@ -448,10 +561,185 @@ def _normalize_image_url(url: str) -> str:
 
 def map_shopify_category(title, p_type, raw_cat):
     """
-    Shopify's new taxonomy is strict.
-    Leaving this EMPTY allows Shopify's AI to auto-categorize.
-    This prevents the 'invalid product category' import error.
+    Map a product type (and title fallback) to a Shopify standard product category.
+    Returns an empty string only when no reliable mapping is found.
     """
+    if not p_type and not title and not raw_cat:
+        return ""
+
+    p_type_l = (p_type or "").lower().strip()
+    title_l = (title or "").lower()
+
+    # If the scraper left a URL in the type field, ignore it and let title fallback drive the category.
+    if "http" in p_type_l or "www." in p_type_l or "coach.com" in p_type_l:
+        p_type_l = ""
+
+    CATEGORY_MAP = {
+        "shoulder bag": "Clothing, Shoes & Accessories > Handbags",
+        "crossbody bag": "Clothing, Shoes & Accessories > Handbags",
+        "tote": "Clothing, Shoes & Accessories > Handbags",
+        "backpack": "Clothing, Shoes & Accessories > Luggage & Bags > Backpacks",
+        "bag": "Clothing, Shoes & Accessories > Handbags",
+        "handbag": "Clothing, Shoes & Accessories > Handbags",
+        "clutch": "Clothing, Shoes & Accessories > Handbags",
+        "messenger bag": "Clothing, Shoes & Accessories > Handbags",
+        "duffle bag": "Clothing, Shoes & Accessories > Luggage & Bags",
+        "wallet": "Clothing, Shoes & Accessories > Handbags > Wallets & Money Clips",
+        "wristlet": "Clothing, Shoes & Accessories > Handbags > Wallets & Money Clips",
+        "pouch": "Clothing, Shoes & Accessories > Handbags > Wallets & Money Clips",
+        "small leather goods": "Clothing, Shoes & Accessories > Handbags > Wallets & Money Clips",
+        "bag strap": "Clothing, Shoes & Accessories > Accessories",
+        "accessories": "Clothing, Shoes & Accessories > Accessories",
+        "socks": "Clothing, Shoes & Accessories > Clothing",
+        "mary jane": "Clothing, Shoes & Accessories > Shoes",
+        "derby": "Clothing, Shoes & Accessories > Shoes",
+        "sneaker": "Clothing, Shoes & Accessories > Shoes > Sneakers",
+        "loafer": "Clothing, Shoes & Accessories > Shoes",
+        "flat": "Clothing, Shoes & Accessories > Shoes > Flats",
+        "sandal": "Clothing, Shoes & Accessories > Shoes > Sandals",
+        "slide": "Clothing, Shoes & Accessories > Shoes > Sandals",
+        "pump": "Clothing, Shoes & Accessories > Shoes > Heels",
+        "boot": "Clothing, Shoes & Accessories > Shoes > Boots",
+        "shoe": "Clothing, Shoes & Accessories > Shoes",
+        "mule": "Clothing, Shoes & Accessories > Shoes",
+        "clog": "Clothing, Shoes & Accessories > Shoes",
+        "jewelry": "Clothing, Shoes & Accessories > Jewelry",
+        "watch": "Clothing, Shoes & Accessories > Jewelry > Watches",
+        "bag charm": "Clothing, Shoes & Accessories > Accessories",
+        "belt": "Clothing, Shoes & Accessories > Accessories > Belts",
+        "sunglasses": "Clothing, Shoes & Accessories > Accessories > Sunglasses",
+        "hat": "Clothing, Shoes & Accessories > Accessories > Hats",
+        "gloves": "Clothing, Shoes & Accessories > Accessories > Gloves",
+        "scarf": "Clothing, Shoes & Accessories > Accessories > Scarves & Shawls",
+        "stole": "Clothing, Shoes & Accessories > Accessories > Scarves & Shawls",
+        "shawl": "Clothing, Shoes & Accessories > Accessories > Scarves & Shawls",
+        "top": "Clothing, Shoes & Accessories > Clothing > Tops",
+        "jacket": "Clothing, Shoes & Accessories > Clothing > Outerwear",
+        "varsity jacket": "Clothing, Shoes & Accessories > Clothing > Outerwear",
+        "coat": "Clothing, Shoes & Accessories > Clothing > Outerwear",
+        "vest": "Clothing, Shoes & Accessories > Clothing > Outerwear",
+        "pant": "Clothing, Shoes & Accessories > Clothing > Pants",
+        "dress": "Clothing, Shoes & Accessories > Clothing > Dresses",
+        "skirt": "Clothing, Shoes & Accessories > Clothing > Skirts",
+        "shorts": "Clothing, Shoes & Accessories > Clothing > Shorts",
+        "swimwear": "Clothing, Shoes & Accessories > Clothing > Swimwear",
+        "sweater": "Clothing, Shoes & Accessories > Clothing > Sweaters",
+        "hoodie": "Clothing, Shoes & Accessories > Clothing > Hoodies & Sweatshirts",
+        "tee": "Clothing, Shoes & Accessories > Clothing > Tops",
+        "t-shirt": "Clothing, Shoes & Accessories > Clothing > Tops",
+        "fragrance": "Health & Beauty > Personal Care > Cosmetics > Perfume & Cologne",
+        "home accessory": "Home & Garden > Decor",
+    }
+
+    cat = CATEGORY_MAP.get(p_type_l)
+    if cat:
+        return cat
+
+    type_key = re.sub(r"[^a-z0-9]+", " ", p_type_l).strip()
+    type_key = re.sub(r"\s+", " ", type_key)
+    clothing_root = "Clothing, Shoes & Accessories > Clothing"
+    shoes_root = "Clothing, Shoes & Accessories > Shoes"
+    if re.search(r"\b(gift\s*cards?)\b", type_key):
+        return "Gift Cards"
+    if re.search(r"\b(ballet\s+(?:pumps?|flats?))\b", type_key):
+        return shoes_root + " > Flats"
+    if re.search(r"\b(trainers?|runners?|sneakers?)\b", type_key):
+        return shoes_root + " > Sneakers"
+    if re.search(r"\b(pool\s+shoes?|slider\s+slippers?|slides?|sandals?|espadrilles?)\b", type_key):
+        return shoes_root + " > Sandals"
+    if re.search(r"\b(boots?|biker\s+boots?)\b", type_key):
+        return shoes_root + " > Boots"
+    if re.search(r"\b(boat\s+shoes?|shoes?|footwear|loafers?|mules?)\b", type_key):
+        return shoes_root
+    if re.search(r"\b(dress|dresses|gown|gowns)\b", type_key):
+        return clothing_root + " > Dresses"
+    if re.search(r"\b(skirt|skirts|skort|skorts)\b", type_key):
+        return clothing_root + " > Skirts"
+    if re.search(r"\b(shorts?|shorts\s+sets)\b", type_key):
+        return clothing_root + " > Shorts"
+    if re.search(r"\b(pants?|trousers?|joggers?|bottoms|jeans|chinos?|leggings)\b", type_key):
+        return clothing_root + " > Pants"
+    if re.search(r"\b(jackets?|coats?|gilets?|blazers?|windbreakers?|parkas?)\b", type_key):
+        return clothing_root + " > Outerwear"
+    if re.search(r"\b(sweaters?|jumpers?|knitwear)\b", type_key):
+        return clothing_root + " > Sweaters"
+    if re.search(r"\b(hoodies?|sweatshirts?|crewnecks?)\b", type_key):
+        return clothing_root + " > Hoodies & Sweatshirts"
+    if re.search(r"\b(shirts?|polos?|tees?|tops?|blouses?|bras?)\b", type_key):
+        return clothing_root + " > Tops"
+    if re.search(r"\b(socks?|briefs?|underwear|onesies|clothing\s+sets|tracksuits?|pyjama|pajama)\b", type_key):
+        return clothing_root
+
+    # Fallback: use title keywords when the type is generic or wrong
+    if "jacket" in title_l or "varsity" in title_l or "trucker" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Outerwear"
+    if "coat" in title_l or "trench" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Outerwear"
+    if "vest" in title_l or "cardigan" in title_l or "bomber" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Outerwear"
+    if "sneaker" in title_l or "trainer" in title_l or "runner" in title_l:
+        return "Clothing, Shoes & Accessories > Shoes > Sneakers"
+    if "loafer" in title_l or "driver" in title_l or "boat shoe" in title_l:
+        return "Clothing, Shoes & Accessories > Shoes"
+    if "sandal" in title_l or "slide" in title_l or "slipper" in title_l:
+        return "Clothing, Shoes & Accessories > Shoes > Sandals"
+    if "slingback" in title_l:
+        return "Clothing, Shoes & Accessories > Shoes > Heels"
+    if "boot" in title_l or "chukka" in title_l or "lug sole" in title_l:
+        return "Clothing, Shoes & Accessories > Shoes > Boots"
+    if "pump" in title_l or "heel" in title_l:
+        return "Clothing, Shoes & Accessories > Shoes > Heels"
+    if "pajama" in title_l or "sleepwear" in title_l or "robe" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Sleepwear"
+    if "bag" in title_l and "wallet" not in title_l:
+        return "Clothing, Shoes & Accessories > Handbags"
+    if "wallet" in title_l or "card case" in title_l:
+        return "Clothing, Shoes & Accessories > Handbags > Wallets & Money Clips"
+    if "watch" in title_l:
+        return "Clothing, Shoes & Accessories > Jewelry > Watches"
+    if "jewelry" in title_l or "earring" in title_l or "necklace" in title_l or "bracelet" in title_l or "ring" in title_l:
+        return "Clothing, Shoes & Accessories > Jewelry"
+    if "belt" in title_l:
+        return "Clothing, Shoes & Accessories > Accessories > Belts"
+    if "sunglasses" in title_l:
+        return "Clothing, Shoes & Accessories > Accessories > Sunglasses"
+    if "hat" in title_l or "cap" in title_l:
+        return "Clothing, Shoes & Accessories > Accessories > Hats"
+    if "glove" in title_l:
+        return "Clothing, Shoes & Accessories > Accessories > Gloves"
+    if "scarf" in title_l or "stole" in title_l or "shawl" in title_l:
+        return "Clothing, Shoes & Accessories > Accessories > Scarves & Shawls"
+    if "fragrance" in title_l or "perfume" in title_l or "cologne" in title_l:
+        return "Health & Beauty > Personal Care > Cosmetics > Perfume & Cologne"
+    if "candle" in title_l:
+        return "Home & Garden > Decor > Candles"
+    if "top" in title_l or "tee" in title_l or "shirt" in title_l or "polo" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Tops"
+    if "pant" in title_l or "trouser" in title_l or "legging" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Pants"
+    if "dress" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Dresses"
+    if "skirt" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Skirts"
+    if "shorts" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Shorts"
+    if "swimwear" in title_l or "swim" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Swimwear"
+    if "sweater" in title_l or "pullover" in title_l or "cardigan" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Sweaters"
+    if "hoodie" in title_l or "sweatshirt" in title_l or "crewneck" in title_l:
+        return "Clothing, Shoes & Accessories > Clothing > Hoodies & Sweatshirts"
+
+    # The source broad category is reliable even when its subcategory label is
+    # unfamiliar. Use a valid broad Shopify category instead of leaving it blank.
+    raw_category = re.sub(r"[^a-z0-9]+", " ", str(raw_cat or "").lower()).strip()
+    if raw_category in {"footwear", "shoes", "shoe"}:
+        return shoes_root
+    if raw_category in {"clothing", "apparel"}:
+        return clothing_root
+    if raw_category in {"accessories", "accessory"}:
+        return "Clothing, Shoes & Accessories > Accessories"
+
     return ""
 
 # ── CSV Sanitization ───────────────────────────────────────────────────
@@ -549,7 +837,7 @@ def normalize_size(s):
 
     return s
 
-def auto_fix_variant(v, handle, rates, product_color="Standard"):
+def auto_fix_variant(v, handle, rates, product_color="Standard", brand=""):
     """
     Auto-corrects variant data. Generates SKUs and defaults sizes.
     """
@@ -569,7 +857,7 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
         # One-size / single-variant placeholders (Tory Burch "OS", generic "ONE SIZE")
         'OS', 'ONE SIZE', 'ONESIZE', 'O/S', 'O.S.',
         # Bag size descriptors used by Marc Jacobs etc. as the SIZE attribute
-        'MINI', 'SMALL', 'MEDIUM', 'LARGE', 'PETITE', 'STANDARD', 'REGULAR',
+        'MINI', 'NANO', 'MICRO', 'SMALL', 'MIDI', 'MEDIUM', 'LARGE', 'PETITE', 'STANDARD', 'REGULAR',
         # Bra cup sizes (SKIMS and similar intimates brands)
         'A', 'B', 'C', 'D', 'DD', 'DDD', 'E', 'F', 'G', 'H', 'I', 'J',
     }
@@ -581,14 +869,15 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
         sku = v.get("Variant SKU") or v.get("sku") or handle
         orig_price = v.get("Variant Price")
         currency = v.get("currency", "GBP")
-        final_price = calculate_price_inr(orig_price, currency, rates)
+        final_price = calculate_price_inr(orig_price, currency, rates, brand=brand)
         cost_price = calculate_cost_inr(orig_price, currency, rates)
         if not final_price or final_price <= 0: return None
         if not cost_price or cost_price <= 0: cost_price = final_price / 1.25
         final_price, cost_price = auto_fix_pricing(final_price, cost_price)
         orig_compare = v.get("Variant Compare At Price")
-        compare_price = calculate_compare_price_from_ticket(orig_compare, currency, rates)
-        if not compare_price or compare_price <= final_price:
+        is_rhode = str(currency).upper() == "RHODE_USD"
+        compare_price = calculate_compare_price_from_ticket(orig_compare, currency, rates, brand=brand)
+        if not is_rhode and (not compare_price or compare_price <= final_price):
             compare_price = calculate_compare_price(final_price)
         return {
             "Variant SKU": sku,
@@ -596,7 +885,7 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
             "Option2 Name": "",      "Option2 Value": "",
             "Variant Price": final_price, "Variant Compare At Price": compare_price,
             "Cost per item": cost_price,
-            "currency": currency,
+            "currency": "INR",
             "Variant Inventory Qty": (v.get("Variant Inventory Qty") if v.get("Variant Inventory Qty") is not None else 100),
             "images": v.get("images", []) or v.get("_images", []),
         }
@@ -613,15 +902,16 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
         # 3. Pricing
         orig_price = v.get("Variant Price")
         currency = v.get("currency", "GBP")
-        final_price = calculate_price_inr(orig_price, currency, rates)
+        final_price = calculate_price_inr(orig_price, currency, rates, brand=brand)
         cost_price = calculate_cost_inr(orig_price, currency, rates)
         if not final_price or final_price <= 0: return None
         if not cost_price or cost_price <= 0:
             cost_price = final_price / 1.25
         final_price, cost_price = auto_fix_pricing(final_price, cost_price)
         orig_compare = v.get("Variant Compare At Price")
-        compare_price = calculate_compare_price_from_ticket(orig_compare, currency, rates)
-        if not compare_price or compare_price <= final_price:
+        is_rhode = str(currency).upper() == "RHODE_USD"
+        compare_price = calculate_compare_price_from_ticket(orig_compare, currency, rates, brand=brand)
+        if not is_rhode and (not compare_price or compare_price <= final_price):
             compare_price = calculate_compare_price(final_price)
         return {
             "Variant SKU": sku,
@@ -632,7 +922,7 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
             "Variant Price": final_price,
             "Variant Compare At Price": compare_price,
             "Cost per item": cost_price,
-            "currency": currency,
+            "currency": "INR",
             "Variant Inventory Qty": (v.get("Variant Inventory Qty") if v.get("Variant Inventory Qty") is not None else 100),
             "images": v.get("images", []) or v.get("_images", []),
         }
@@ -682,21 +972,22 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
         sku = v.get("Variant SKU") or v.get("sku") or f"{handle}-{size.replace(' ', '-')}".lower()
         orig_price = v.get("Variant Price")
         currency = v.get("currency", "GBP")
-        final_price = calculate_price_inr(orig_price, currency, rates)
+        final_price = calculate_price_inr(orig_price, currency, rates, brand=brand)
         cost_price = calculate_cost_inr(orig_price, currency, rates)
         if not final_price or final_price <= 0: return None
         if not cost_price or cost_price <= 0: cost_price = final_price / 1.25
         final_price, cost_price = auto_fix_pricing(final_price, cost_price)
         orig_compare = v.get("Variant Compare At Price")
-        compare_price = calculate_compare_price_from_ticket(orig_compare, currency, rates)
-        if not compare_price or compare_price <= final_price:
+        is_rhode = str(currency).upper() == "RHODE_USD"
+        compare_price = calculate_compare_price_from_ticket(orig_compare, currency, rates, brand=brand)
+        if not is_rhode and (not compare_price or compare_price <= final_price):
             compare_price = calculate_compare_price(final_price)
         return {
             "Variant SKU": sku, "Option1 Name": "Size", "Option1 Value": size,
             "Option2 Name": "", "Option2 Value": "",
             "Variant Price": final_price, "Variant Compare At Price": compare_price,
             "Cost per item": cost_price,
-            "currency": currency,
+            "currency": "INR",
             "Variant Inventory Qty": (v.get("Variant Inventory Qty") if v.get("Variant Inventory Qty") is not None else 100),
             "images": v.get("images", []) or v.get("_images", []),
         }
@@ -709,14 +1000,15 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
         sku = v.get("Variant SKU") or v.get("sku") or handle
         orig_price = v.get("Variant Price")
         currency   = v.get("currency", "GBP")
-        final_price  = calculate_price_inr(orig_price, currency, rates)
+        final_price  = calculate_price_inr(orig_price, currency, rates, brand=brand)
         cost_price   = calculate_cost_inr(orig_price, currency, rates)
         if not final_price or final_price <= 0: return None
         if not cost_price or cost_price <= 0: cost_price = final_price / 1.25
         final_price, cost_price = auto_fix_pricing(final_price, cost_price)
         orig_compare  = v.get("Variant Compare At Price")
-        compare_price = calculate_compare_price_from_ticket(orig_compare, currency, rates)
-        if not compare_price or compare_price <= final_price:
+        is_rhode = str(currency).upper() == "RHODE_USD"
+        compare_price = calculate_compare_price_from_ticket(orig_compare, currency, rates, brand=brand)
+        if not is_rhode and (not compare_price or compare_price <= final_price):
             compare_price = calculate_compare_price(final_price)
         return {
             "Variant SKU": sku,
@@ -724,7 +1016,7 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
             "Option2 Name": "",      "Option2 Value": "",
             "Variant Price": final_price, "Variant Compare At Price": compare_price,
             "Cost per item": cost_price,
-            "currency": currency,
+            "currency": "INR",
             "Variant Inventory Qty": (v.get("Variant Inventory Qty") if v.get("Variant Inventory Qty") is not None else 100),
             "images": v.get("images", []) or v.get("_images", []),
         }
@@ -741,7 +1033,7 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
     orig_price = v.get("Variant Price")
     currency = v.get("currency", "GBP")
     
-    final_price = calculate_price_inr(orig_price, currency, rates)
+    final_price = calculate_price_inr(orig_price, currency, rates, brand=brand)
     cost_price = calculate_cost_inr(orig_price, currency, rates)
     
     # If price missing, we cannot fix this variant
@@ -754,8 +1046,9 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
     final_price, cost_price = auto_fix_pricing(final_price, cost_price)
     
     orig_compare = v.get("Variant Compare At Price")
-    compare_price = calculate_compare_price_from_ticket(orig_compare, currency, rates)
-    if not compare_price or compare_price <= final_price:
+    is_rhode = str(currency).upper() == "RHODE_USD"
+    compare_price = calculate_compare_price_from_ticket(orig_compare, currency, rates, brand=brand)
+    if not is_rhode and (not compare_price or compare_price <= final_price):
         compare_price = calculate_compare_price(final_price)
         
     # If size resolved to the "Default" placeholder (meaning the scraper sent no
@@ -771,90 +1064,309 @@ def auto_fix_variant(v, handle, rates, product_color="Standard"):
         "Variant Price": final_price,
         "Variant Compare At Price": compare_price,
         "Cost per item": cost_price,
-        "currency": currency,
+        "currency": "INR",
         "Variant Inventory Qty": (v.get("Variant Inventory Qty") if v.get("Variant Inventory Qty") is not None else 100),
         "images": v.get("images", []) or v.get("_images", [])
     }
 
+
+def _variant_option_key(product: dict, variant: dict) -> tuple[str, ...]:
+    product_color = str(product.get("_color_name") or "").strip()
+    values = []
+    option_names = []
+    for index in range(1, 4):
+        option_names.append(
+            str(variant.get(f"Option{index} Name") or "").lower()
+        )
+        values.append(
+            str(variant.get(f"Option{index} Value") or "").strip()
+        )
+
+    has_color_option = any(
+        "color" in name or "colour" in name for name in option_names
+    )
+    if not any(values):
+        # Scrapers commonly store source options as `color` and `size`;
+        # auto_fix_variant creates Shopify option columns later in the export.
+        color = str(
+            variant.get("color")
+            or variant.get("colour")
+            or product_color
+            or ""
+        ).strip()
+        size = str(variant.get("size") or "").strip()
+        normalized_size = normalize_size(size) if size else ""
+        if color:
+            values = [color]
+            if normalized_size.casefold() not in {
+                "", "default", "one size", "onesize", "os", "o/s", "o.s."
+            }:
+                values.append(normalized_size)
+        elif normalized_size:
+            values = [normalized_size]
+        else:
+            values = ["", "", ""]
+    elif product_color and not has_color_option:
+        values.insert(0, product_color)
+
+    return tuple(value.strip().casefold() for value in values)
+
+
+def _split_duplicate_option_combinations(products: list) -> list:
+    """Keep every variant while splitting source duplicates Shopify cannot accept."""
+    import copy
+
+    result = []
+    split_count = 0
+    for product in products:
+        variants = product.get("variants", []) or []
+        option_groups: list[list[dict]] = []
+        group_keys: list[set[tuple[str, ...]]] = []
+
+        for variant in variants:
+            key = _variant_option_key(product, variant)
+            destination = next(
+                (index for index, keys in enumerate(group_keys) if key not in keys),
+                None,
+            )
+            if destination is None:
+                option_groups.append([])
+                group_keys.append(set())
+                destination = len(option_groups) - 1
+            option_groups[destination].append(variant)
+            group_keys[destination].add(key)
+
+        if len(option_groups) <= 1:
+            result.append(product)
+            continue
+
+        handle_field = "Handle" if "Handle" in product else "handle"
+        base_handle = str(
+            product.get(handle_field)
+            or re.sub(
+                r"[^a-z0-9]+", "-",
+                str(product.get("Title") or "").lower(),
+            ).strip("-")
+            or "product"
+        )
+        for index, group in enumerate(option_groups, start=1):
+            split_product = copy.deepcopy(product)
+            split_product["variants"] = group
+            split_product[handle_field] = f"{base_handle}-options-{index}"
+            result.append(split_product)
+        split_count += 1
+
+    if split_count:
+        logger.warning(
+            "[Transformer] Split %d product(s) with duplicate option combinations "
+            "into separate handles; all variants retained.",
+            split_count,
+        )
+    return result
+
+
 def _merge_color_variants(products: list) -> list:
     """
-    Merge same-title + same-gender product dicts into a single product with all
-    color variants combined.
+    Merge same-title + same-gender + same-price product dicts into a single
+    product with all color variants combined.
 
-    Many brand websites (Organic Basics, SKIMS, The Reformation, etc.) expose
-    each color of a product as its own URL/product.  This function collapses
-    them so the Shopify store sees one unified product (e.g. "True Heavy Regular
-    Fit Tee" with Color=Black/White/Sage/… and Size=XS–XXXL) instead of five
-    separate identically-titled products.
+    Many brand websites expose each color of a product as its own URL/product.
+    This function collapses them so the Shopify store sees one unified product.
 
-    Products with a unique title are passed through unchanged (handle preserved).
-    Only when two or more products share the same title+gender is the handle
-    regenerated from the title with a gender prefix (mens-/womens-).
+    Products are only merged when title, gender, audience, and vendor match.
+    Variants with overlapping option combinations or SKUs stay in separate
+    products so neither Shopify's option uniqueness rule nor SKU identity can
+    silently discard source variants.
     """
     from collections import OrderedDict
+    import copy
+    import statistics
+
+    def _median_price(prod: dict) -> float:
+        prices = []
+        for v in prod.get("variants", []):
+            p = v.get("Variant Price")
+            if p is None:
+                continue
+            try:
+                prices.append(float(p))
+            except (TypeError, ValueError):
+                continue
+        if not prices:
+            return 0.0
+        return statistics.median(prices)
 
     groups: OrderedDict = OrderedDict()
+    vendors_by_identity: dict[tuple[str, str, str], set[str]] = {}
     for prod in products:
         gender = (prod.get("Google Shopping / Gender") or "women").lower()
         title  = (prod.get("Title") or prod.get("title") or "").strip()
-        # Key by CLEANED HANDLE (not exact title) so products that produce the
-        # same Shopify handle (e.g. "UA Tech™" vs "UA Tech", "UA Unstoppable+"
-        # vs "UA Unstoppable Woven") are merged before the 100-variant split —
-        # preventing duplicate handles in the output CSV.
+        age_group = str(
+            prod.get("Google Shopping / Age Group") or prod.get("age_group") or ""
+        ).strip().lower()
+        if age_group in {"kid", "kids", "child", "children"}:
+            age_group = "kids"
+        vendor = re.sub(
+            r"\s+",
+            " ",
+            str(prod.get("Vendor") or prod.get("vendor") or "").strip().casefold(),
+        )
         clean_hdl = re.sub(r"[^a-z0-9]+", "-", title.lower().strip()).strip("-")
-        key       = (clean_hdl, gender)
+        identity = (clean_hdl, gender, age_group)
+        vendors_by_identity.setdefault(identity, set()).add(vendor)
+        key = (*identity, vendor)
         groups.setdefault(key, []).append(prod)
 
+    def _option_keys(prod: dict) -> set[tuple[str, ...]]:
+        keys = set()
+        for variant in prod.get("variants", []) or []:
+            keys.add(_variant_option_key(prod, variant))
+        return keys
+
+    def _sku_keys(prod: dict) -> set[str]:
+        return {
+            str(variant.get("Variant SKU") or "").strip().casefold()
+            for variant in prod.get("variants", []) or []
+            if str(variant.get("Variant SKU") or "").strip()
+        }
+
     result = []
-    for (clean_hdl, gender), group in groups.items():
+    for (clean_hdl, gender, age_group, vendor), group in groups.items():
         if len(group) == 1:
             result.append(group[0])
             continue
 
-        # Multiple products share the same cleaned-handle+gender — merge them.
-        real_title  = group[0].get("Title") or group[0].get("title") or ""
-        gender_pfx  = "mens" if gender == "men" else "womens"
-        clean_hdl   = re.sub(r"[^a-z0-9]+", "-", real_title.lower().strip()).strip("-")
+        # Sort by median price so same-price products cluster together.
+        sorted_group = sorted(group, key=_median_price)
 
-        base = {**group[0], "Handle": f"{gender_pfx}-{clean_hdl}"}
-        existing_skus = {v.get("Variant SKU", "") for v in base.get("variants", [])
-                         if v.get("Variant SKU")}
-        existing_imgs = set(base.get("images", []))
+        # Split into price-homogeneous subgroups.
+        # Two products belong to the same subgroup only if their median prices
+        # differ by less than 50% (ratio < 1.5). This keeps color variants of
+        # the same model together while separating truly different models.
+        PRICE_SPLIT_RATIO = 1.5
+        subgroups = []
+        subgroup_options: list[set[tuple[str, ...]]] = []
+        subgroup_skus: list[set[str]] = []
+        for prod in sorted_group:
+            current_median = _median_price(prod)
+            prod_options = _option_keys(prod)
+            prod_skus = _sku_keys(prod)
 
-        for prod in group[1:]:
-            prod_imgs = prod.get("images", [])
-            prod_color = str(prod.get("_color_name") or "").strip()
-            for v in prod.get("variants", []):
-                sku = v.get("Variant SKU", "")
-                if not sku or sku not in existing_skus:
+            can_join = bool(subgroups)
+            if can_join and current_median > 0:
+                subgroup_medians = [
+                    _median_price(p) for p in subgroups[-1]
+                    if _median_price(p) > 0
+                ]
+                if subgroup_medians:
+                    ref_median = statistics.median(subgroup_medians)
+                    ratio = max(ref_median, current_median) / min(ref_median, current_median)
+                    can_join = ratio <= PRICE_SPLIT_RATIO
+            elif can_join and current_median <= 0:
+                can_join = False
+
+            if can_join and (
+                prod_options & subgroup_options[-1]
+                or prod_skus & subgroup_skus[-1]
+            ):
+                can_join = False
+
+            if not can_join:
+                subgroups.append([prod])
+                subgroup_options.append(set(prod_options))
+                subgroup_skus.append(set(prod_skus))
+            else:
+                subgroups[-1].append(prod)
+                subgroup_options[-1].update(prod_options)
+                subgroup_skus[-1].update(prod_skus)
+
+        # If multiple subgroups emerged, we need a unique handle suffix for each.
+        multiple_subgroups = len(subgroups) > 1
+        multiple_vendors = len(vendors_by_identity.get(
+            (clean_hdl, gender, age_group), set()
+        )) > 1
+
+        for subgroup in subgroups:
+            real_title = subgroup[0].get("Title") or subgroup[0].get("title") or ""
+            gender_pfx = (
+                "kids" if age_group == "kids"
+                else "mens" if gender == "men"
+                else "womens"
+            )
+            clean_hdl   = re.sub(r"[^a-z0-9]+", "-", real_title.lower().strip()).strip("-")
+
+            handle = f"{gender_pfx}-{clean_hdl}"
+            if multiple_vendors:
+                vendor_slug = re.sub(r"[^a-z0-9]+", "-", vendor).strip("-")
+                if vendor_slug:
+                    handle = f"{handle}-{vendor_slug}"
+            if multiple_subgroups:
+                first_variant = subgroup[0].get("variants", [{}])[0]
+                sku = (first_variant.get("Variant SKU") or "").strip()
+                if sku:
+                    model = re.split(r"[^a-zA-Z0-9]+", sku)[0].lower()
+                    model = re.sub(r"[^a-z0-9]+", "-", model).strip("-")
+                    if model:
+                        handle = f"{handle}-{model}"
+
+            base = copy.deepcopy(subgroup[0])
+            base.update({"Handle": handle, "Title": real_title})
+            existing_imgs = set(base.get("images", []))
+
+            for prod in subgroup[1:]:
+                prod_imgs = prod.get("images", [])
+                prod_color = str(prod.get("_color_name") or "").strip()
+                for v in prod.get("variants", []):
+                    sku = v.get("Variant SKU", "")
                     # Ensure each merged variant carries its source product's
                     # images (the per-color images), not the base product's.
-                    # This preserves per-color imagery for products (e.g. SKIMS
-                    # bras) where each color is a separate API product.
                     if prod_imgs and not v.get("images"):
                         v = {**v, "images": list(prod_imgs)}
-                    # CRITICAL FIX: carry the source product's colour name so
-                    # auto_fix_variant() can map the right colour for variants
-                    # that come from a different source product (MyTheresa).
+                    # Carry source color for variants from a different listing.
                     if prod_color:
                         v = {**v, "color": prod_color}
                     base.setdefault("variants", []).append(v)
-                    if sku:
-                        existing_skus.add(sku)
-            for img in prod.get("images", []):
-                if img and img not in existing_imgs:
-                    base.setdefault("images", []).append(img)
-                    existing_imgs.add(img)
+                for img in prod.get("images", []):
+                    if img and img not in existing_imgs:
+                        base.setdefault("images", []).append(img)
+                        existing_imgs.add(img)
 
-        # All images collected from all colour variants are kept.
-        # Never limit gallery size — source image count must equal scraped count.
+            result.append(base)
 
-        result.append(base)
+        merged_count = len(group) - len(subgroups)
+        if merged_count:
+            logger.info(f"[Transformer] Merged {merged_count} colour-variant duplicates "
+                        f"→ {len(subgroups)} products (was {len(group)})")
 
-    merged_count = len(products) - len(result)
-    if merged_count:
-        logger.info(f"[Transformer] Merged {merged_count} colour-variant duplicates "
-                    f"→ {len(result)} products (was {len(products)})")
+    # A single source listing can itself contain duplicate color/size pairs.
+    # Split those before resolving handles so Shopify never receives an invalid
+    # option set and no source SKU is discarded.
+    result = _split_duplicate_option_combinations(result)
+
+    # Resolve any remaining handle collision without dropping products. This
+    # also protects singleton products whose source handles overlap a merged one.
+    seen_handles: set[str] = set()
+    for prod in result:
+        handle = str(prod.get("Handle") or prod.get("handle") or "").strip()
+        if not handle:
+            continue
+        candidate = handle
+        if candidate in seen_handles:
+            vendor_slug = re.sub(
+                r"[^a-z0-9]+", "-",
+                str(prod.get("Vendor") or prod.get("vendor") or "").strip().lower(),
+            ).strip("-")
+            sku = str((prod.get("variants") or [{}])[0].get("Variant SKU") or "").strip()
+            sku_slug = re.sub(r"[^a-z0-9]+", "-", sku.lower()).strip("-")
+            suffix = vendor_slug or sku_slug or "source"
+            candidate = f"{handle}-{suffix}"
+            counter = 2
+            while candidate in seen_handles:
+                candidate = f"{handle}-{suffix}-{counter}"
+                counter += 1
+            prod["Handle"] = candidate
+        seen_handles.add(candidate)
+
     return result
 
 
@@ -883,24 +1395,58 @@ def _split_over_limit(products: list, max_variants: int = 90) -> list:
         for idx, chunk in enumerate(chunks, 1):
             p = copy.deepcopy(prod)
             p["variants"] = chunk
-            p["Title"]    = f"{prod['Title']} — Part {idx}"
-            p["Handle"]   = f"{prod['Handle']}-part-{idx}"
+            title = prod.get("Title") or prod.get("title") or ""
+            handle_field = "Handle" if "Handle" in prod else "handle"
+            base_handle = str(
+                prod.get("Handle") or prod.get("handle") or "product"
+            )
+            p["Title"] = f"{title} — Part {idx}"
+            p[handle_field] = f"{base_handle}-part-{idx}"
             result.append(p)
     return result
 
+def _calculate_image_drain_timeout(job_count: int, config: dict) -> float:
+    """Allow one sync timeout per worker wave unless a global cap is configured."""
+    if job_count <= 0:
+        return 0.0
+    explicit_timeout = config.get("global_drain_timeout")
+    if explicit_timeout is not None:
+        return max(0.0, float(explicit_timeout))
 
-def transform_to_shopify(products: list) -> list:
+    sync_timeout = max(0.0, float(config.get("sync_timeout", 300)))
+    workers = max(1, int(config.get("workers", 1)))
+    return sync_timeout * math.ceil(job_count / workers)
+def transform_to_shopify(
+    products: list,
+    image_processing_timeout: float | None = None,
+    process_images: bool = True,
+    rates: dict | None = None,
+) -> list:
     """
     Converts cleaned product dicts -> valid Shopify CSV rows.
     Includes a PROACTIVE AUTO-CORRECTION LAYER.
+    Set process_images=False to export trusted source image URLs without
+    enqueueing the optional BiRefNet background-removal pipeline.
     """
+    source_product_count = len(products or [])
     # Collapse same-title+gender colour variants into one product each.
     products = _merge_color_variants(products)
+    merged_product_count = len(products)
     # Enforce Shopify's 100-variant hard limit — split any product that exceeds it.
     products = _split_over_limit(products)
+    split_product_count = len(products)
+    logger.info(
+        "[Transformer] Source products=%d; after color merge=%d; after variant split=%d.",
+        source_product_count,
+        merged_product_count,
+        split_product_count,
+    )
 
-    try: rates = force_refresh_rates()
-    except: rates = {}
+    if rates is None:
+        try:
+            rates = force_refresh_rates()
+        except Exception:
+            rates = {}
 
     # ─────────────────────────────────────────────────────────────────────────
     # Phase 1 — per-product computation + fire-and-forget image job submission
@@ -909,17 +1455,28 @@ def transform_to_shopify(products: list) -> list:
     #     (cache hit → returns None) or submits a background job (returns Future)
     #   • No per-product blocking wait — all futures are collected for Phase 2
     # Phase 2 — bounded global drain via concurrent.futures.wait()
-    #   • One call waits for the entire batch; timeout = sync_timeout × workers
-    #   • After the wait, unique_images[0] for each product is resolved (or kept
-    #     at the original CDN URL if the job timed-out / errored)
+    #   • One call waits for the batch, with a timeout per worker wave
+    #   • After the wait, products whose image job timed out or errored are
+    #     blocked instead of falling back to the original CDN URL
     # Phase 3 — row generation
     #   • Iterates the prepared list; unique_images[0] is now stable
     # ─────────────────────────────────────────────────────────────────────────
     prepared    = []   # ordered per-product data dicts (hold mutable unique_images refs)
-    _ip_futures = []   # Futures from Phase 1 image submissions
+    _ip_futures = []   # (Future, product) pairs from Phase 1 submissions
+    skip_reason_counts = collections.Counter()
+    if not process_images:
+        logger.info(
+            "[ImageProc] Skipped for this export; preserving source image URLs."
+        )
 
     for product in products:
-        if not product: continue
+        if not product:
+            skip_reason_counts["EMPTY_PRODUCT"] += 1
+            logger.warning("[Transformer] Excluding empty product record.")
+            continue
+        # A previous bounded run may leave a transient timeout marker behind.
+        # Re-evaluate the product on every export attempt.
+        product.pop("_image_processing_requires_review", None)
         
         # ── 1. TITLE & HANDLE RECOVERY ──
         raw_title = product.get("Title") or product.get("name", "")
@@ -952,7 +1509,13 @@ def transform_to_shopify(products: list) -> list:
         p_color = str(product.get("_color_name") or "").strip()
         
         for v in raw_variants:
-            v_fixed = auto_fix_variant(v, handle, rates, product_color=p_color)
+            v_fixed = auto_fix_variant(
+                v,
+                handle,
+                rates,
+                product_color=p_color,
+                brand=str(product.get("Vendor") or ""),
+            )
             if v_fixed:
                 key = f"{v_fixed['Option1 Value']}-{v_fixed['Variant SKU']}"
                 if key not in seen_keys:
@@ -963,6 +1526,7 @@ def transform_to_shopify(products: list) -> list:
 
         if not fixed_variants:
             logger.warning(f"⏩ Skip {handle}: All {len(raw_variants)} variants have no valid price — product excluded from CSV.")
+            skip_reason_counts["NO_VALID_PRICED_VARIANTS"] += 1
             continue
 
         # When every auto_fix_variant failed, images were never appended (only success path did).
@@ -1007,23 +1571,37 @@ def transform_to_shopify(products: list) -> list:
         # Skip only if absolutely no images found
         if not unique_images:
             logger.warning(f"⏩ Skip {handle}: No valid image URLs found.")
+            skip_reason_counts["NO_VALID_IMAGE_URLS"] += 1
             continue
 
         # ── 3b. BiRefNet hero submission (fire-and-forget) ──────────────────
         # Only unique_images[0] is submitted; gallery/variant images untouched.
         # Cache hit → unique_images[0] updated synchronously, returns None.
         # Cache miss → Future collected for Phase 2 global drain, no per-product wait.
-        try:
-            from .image_processor import get_image_processor as _get_ip
-            _ip_f = _get_ip().enqueue_if_enabled(product, unique_images)
-            if _ip_f is not None:
-                _ip_futures.append(_ip_f)
-        except Exception as _ip_err:
-            logger.debug(f"[ImageProc] Hook error for {handle}: {_ip_err}")
+        if process_images:
+            try:
+                from .image_processor import get_image_processor as _get_ip
+                _ip_f = _get_ip().enqueue_if_enabled(product, unique_images)
+                if _ip_f is not None:
+                    _ip_futures.append((_ip_f, product))
+            except Exception as _ip_err:
+                logger.debug(f"[ImageProc] Hook error for {handle}: {_ip_err}")
+                product["_image_processing_requires_review"] = (
+                    f"IMAGE_PROCESSING_HOOK_FAILED: {_ip_err}"
+                )
 
         # ── 4. Lean taxonomy (+ Gemini verify for non-Coach or unrefined feeds) ──
         pg = str(product.get("Google Shopping / Gender", "") or "")
-        if product.get("_gender_refined"):
+        age_group = str(
+            product.get("Google Shopping / Age Group", "")
+            or product.get("age_group", "")
+            or ""
+        ).strip().lower()
+        is_kids_product = age_group in {"kids", "kid", "children", "child"}
+        if is_kids_product:
+            gender = "unisex"
+            age_group = "kids"
+        elif product.get("_gender_refined"):
             gender = _gender_upper_to_shopify(pg)
         else:
             refined = refine_gender_for_coach_export(
@@ -1036,12 +1614,31 @@ def transform_to_shopify(products: list) -> list:
                 breadcrumbs=str(product.get("Type", "") or ""),
             )
             gender = _gender_upper_to_shopify(refined)
-        # Use the rich pre-computed tags from the scraper if available, otherwise build from scratch
-        precomputed_tags = str(product.get("Tags") or "").strip()
-        if precomputed_tags:
-            tags = precomputed_tags
+        # Build clean store tags from title/type/gender/vendor.  Pre-computed tags from
+        # scrapers may contain raw source tags (e.g. Alo Yoga YGroup_/Filter:Size tags),
+        # so we always re-derive normalized tags here.
+        if is_kids_product:
+            tags = _build_kids_format_tags(
+                title,
+                product.get("Type", ""),
+                vendor=str(product.get("Vendor", "") or ""),
+                raw_category=str(product.get("Product Category", "") or ""),
+            )
         else:
-            tags = _build_simple_tags(title, product.get("Type", ""), gender, vendor=str(product.get("Vendor", "") or ""))
+            tags = _build_cruise_format_tags(
+                title,
+                product.get("Type", ""),
+                gender,
+                vendor=str(product.get("Vendor", "") or ""),
+            )
+        # Preserve the RudraScrapper owner tag if it was already present in the source.
+        # This tag is required for bulk-delete safety and is not derived from title/type.
+        existing_tags = str(product.get("Tags", "") or "")
+        for t in existing_tags.split(","):
+            t = t.strip().lower()
+            if t.startswith("rudrascrapper-"):
+                tags = f"{tags}, {t}" if tags else t
+                break
 
         category = product.get("Google Shopping / Google Product Category") or map_shopify_category(title, product.get("Type", ""), product.get("Product Category", ""))
 
@@ -1052,28 +1649,48 @@ def transform_to_shopify(products: list) -> list:
             "fixed_variants": fixed_variants,
             "unique_images": unique_images,
             "gender": gender,
+            "age_group": age_group if is_kids_product else "",
             "tags": tags,
             "category": category,
         })
 
     # ── Phase 2: bounded global drain ────────────────────────────────────────
     # All outstanding image futures are waited on in a single concurrent call.
-    # Global timeout = sync_timeout × workers (default 5 × 4 = 20 s) so the
-    # thread pool can process multiple images in parallel within the window.
-    # Futures that don't finish keep their original CDN URL in unique_images[0].
+    # The default timeout scales with the number of worker waves; a short fixed
+    # deadline for the entire batch rejects queued jobs before they start.
     if _ip_futures:
         import concurrent.futures as _cf
         try:
             from .image_processor import IMAGE_PROCESSING as _IP_CFG
-            _sync_t  = _IP_CFG.get("sync_timeout", 5)
-            _workers = _IP_CFG.get("workers", 4)
-            _drain_t = _IP_CFG.get("global_drain_timeout", _sync_t * max(1, _workers))
+            _drain_config = dict(_IP_CFG)
+            if image_processing_timeout is not None:
+                _drain_config["sync_timeout"] = image_processing_timeout
+            _drain_t = _calculate_image_drain_timeout(
+                len(_ip_futures), _drain_config
+            )
         except Exception:
-            _drain_t = 20
-        _cf.wait(_ip_futures, timeout=_drain_t)
+            _drain_t = _calculate_image_drain_timeout(
+                len(_ip_futures),
+                {"sync_timeout": 300, "workers": 1},
+            )
+        _future_list = [future for future, _product in _ip_futures]
+        done, pending = _cf.wait(_future_list, timeout=_drain_t)
+        for future, product in _ip_futures:
+            if future in pending:
+                product["_image_processing_requires_review"] = (
+                    "IMAGE_PROCESSING_TIMEOUT: image processing did not finish "
+                    f"within the {_drain_t:.1f}s batch budget"
+                )
+            elif future in done:
+                try:
+                    future.result()
+                except Exception as _ip_err:
+                    product["_image_processing_requires_review"] = (
+                        f"IMAGE_PROCESSING_FAILED: {_ip_err}"
+                    )
         logger.debug(
-            f"[ImageProc] Phase 2 drain: {len(_ip_futures)} job(s), "
-            f"timeout={_drain_t}s"
+            f"[ImageProc] Phase 2 drain: {len(_future_list)} job(s), "
+            f"done={len(done)} pending={len(pending)} timeout={_drain_t}s"
         )
 
     # ── Phase 3: row generation — unique_images[0] is now stable ─────────────
@@ -1085,6 +1702,17 @@ def transform_to_shopify(products: list) -> list:
         unique_images  = entry["unique_images"]
         gender         = entry["gender"]
         tags           = entry["tags"]
+        category       = entry["category"]
+
+        if product.get("_image_processing_requires_review"):
+            review_reason = str(product["_image_processing_requires_review"])
+            skip_reason_counts[review_reason.split(":", 1)[0]] += 1
+            logger.error(
+                "[ImageProc] Blocking product %s: %s",
+                handle,
+                review_reason,
+            )
+            continue
 
         # ── 5. ROW GENERATION ──────────
         base_o1, base_o2, _ = _sanitize_option_names(
@@ -1097,17 +1725,20 @@ def transform_to_shopify(products: list) -> list:
             row = _empty_row(handle)
 
             # Global Product Attributes (Forced persistence across ALL rows for SYSTEM INTEGRITY)
+            source_url = str(product.get("url", "") or "").strip()
             row.update({
                 "Title": str(product.get("Title", "")).strip(),
                 "Body (HTML)": str(product.get("Body (HTML)", "")).strip(),
                 "Vendor": str(product.get("Vendor", "")).strip(),
-                "Product Category": "",
+                "Product Category": category,
                 "Type": str(product.get("Type", "")).strip().title(),
                 "Tags": str(tags).strip(),
                 "Published": "TRUE",
                 "Status": "active",
-                "Google Shopping / Google Product Category": "",
+                "Google Shopping / Google Product Category": category,
                 "Google Shopping / Gender": gender,
+                "Google Shopping / Age Group": entry.get("age_group", ""),
+                "Custom Product URL": source_url,
             })
 
             # Variant Attributes (Map Dynamically)
@@ -1183,18 +1814,23 @@ def transform_to_shopify(products: list) -> list:
                 if i < len(unique_images):
                     row["Image Position"] = i + 1
 
-            # Skip rows that have no variant data.
-            # Image-only rows (more gallery images than variants) serve no purpose
-            # in Shopify CSV import and risk creating "₹0.00" phantom variants.
-            # Every product reaching this point has at least one valid variant,
-            # so at least one row per product will always be emitted.
-            if not has_variant_data:
-                continue
-
+            # Keep image-only rows for products with more gallery images than variants.
+            # Shopify accepts additional image rows when the Handle matches and
+            # variant fields are left blank. Image-only rows have no variant data,
+            # so they cannot create phantom variants.
             rows.append(row)
         
-    # SENIOR AUDIT LOG
-    logger.info(f"📊 [CSV AUDIT] Execution Verified: {len(products)} products -> {len(rows)} CSV rows.")
+    logger.info(
+        "[CSV AUDIT] source=%d merged=%d split=%d prepared=%d exported_handles=%d "
+        "excluded=%s rows=%d",
+        source_product_count,
+        merged_product_count,
+        split_product_count,
+        len(prepared),
+        len({row.get("Handle", "") for row in rows if row.get("Handle")}),
+        dict(skip_reason_counts),
+        len(rows),
+    )
     return rows
 
 def fix_csv_inventory_rows(filename: str) -> dict:
@@ -1442,10 +2078,10 @@ def normalize_shopify_csv_file(filename: str) -> dict:
         for v_idx, vrow in enumerate(variant_rows):
             new = {f: "" for f in fieldnames}
             new["Handle"] = handle
+            new["Title"]  = title
 
             if v_idx == 0:
                 # First row carries all product metadata
-                new["Title"]        = title
                 new["Body (HTML)"]  = (first.get("Body (HTML)") or "").strip()
                 new["Vendor"]       = vendor
                 new["Product Category"] = first.get("Product Category", "")
@@ -1456,6 +2092,7 @@ def normalize_shopify_csv_file(filename: str) -> dict:
                 new["Google Shopping / Google Product Category"] = \
                     first.get("Google Shopping / Google Product Category", "")
                 new["Google Shopping / Gender"] = gender
+                new["Custom Product URL"] = (first.get("Custom Product URL") or "").strip()
 
             # Variant fields (all variant rows)
             new["Option1 Name"]  = c1
@@ -1473,6 +2110,7 @@ def normalize_shopify_csv_file(filename: str) -> dict:
             new["Variant Compare At Price"]   = vrow.get("Variant Compare At Price", "")
             new["Variant Barcode"]            = vrow.get("Variant Barcode", "")
             new["Cost per item"]              = vrow.get("Cost per item", "")
+            new["currency"]                   = vrow.get("currency", "")
             # Requires Shipping / Taxable: leave blank (Cruise standard)
             new["Variant Requires Shipping"]  = ""
             new["Variant Taxable"]            = ""
@@ -1495,6 +2133,7 @@ def normalize_shopify_csv_file(filename: str) -> dict:
                 continue
             new = {f: "" for f in fieldnames}
             new["Handle"]         = handle
+            new["Title"]          = title
             new["Image Src"]      = img
             new["Image Position"] = next_pos()
             new["Image Alt Text"] = (img_r.get("Image Alt Text") or "").strip()
